@@ -210,6 +210,15 @@
                                     </template>
                                 </div>
 
+                                <div class="ai-axes-box" x-show="parts(m).axes">
+                                    <template x-for="(b, bi) in blocks(parts(m).axes)" :key="bi">
+                                        <div>
+                                            <p x-show="b.type === 'p'" x-text="b.items[0].map(s => s.t).join('')"></p>
+                                            <ul x-show="b.type === 'ul'"><template x-for="(li, lii) in b.items" :key="lii"><li x-text="li.map(s => s.t).join('')"></li></template></ul>
+                                        </div>
+                                    </template>
+                                </div>
+
                                 <div class="ai-care-box" x-show="parts(m).care">
                                     <template x-for="(b, bi) in blocks(parts(m).care)" :key="bi"><p x-text="b.items[0].map(s => s.t).join('')"></p></template>
                                     <div class="d-flex flex-wrap gap-2">

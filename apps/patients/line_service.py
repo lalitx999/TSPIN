@@ -282,6 +282,9 @@ class LineFlexMessageBuilder:
         care_at = raw.find(kanda.CARE_MARKER)
         care_text = raw[care_at:].strip() if care_at >= 0 else ""
         raw = raw[:care_at].strip() if care_at >= 0 else raw
+        axis_at = raw.find(kanda.AXIS_MARKER)
+        axis_text = raw[axis_at:].strip() if axis_at >= 0 else ""
+        raw = raw[:axis_at].strip() if axis_at >= 0 else raw
         heading = "ข้อมูลทั่วไปเพิ่มเติม"
         idx = raw.find(heading)
 
@@ -400,6 +403,11 @@ class LineFlexMessageBuilder:
             header_label = "กานดา · ข้อมูลคลินิก TSPI" if clean_sources else "กานดา · คำแนะนำสุขภาพ"
             footer_contents = []
             quick_items = cls.default_quick_replies()
+
+        if axis_text:
+            body_contents.append({"type": "separator", "margin": "md", "color": "#EEF2F7"})
+            body_contents.append({"type": "text", "text": axis_text[:1400], "size": "xs", "color": "#334155",
+                                  "wrap": True, "lineSpacing": "5px", "margin": "md"})
 
         if care_text:
             body_contents.append({"type": "separator", "margin": "md", "color": "#EEF2F7"})

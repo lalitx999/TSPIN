@@ -13,6 +13,7 @@ AI_NAME = "กานดา"
 CLINIC_NAME = "I ergis health polyclinic ศูนย์สุขภาพ ดร.ภัทร์"
 CARE_TOKEN = "[CARE_OPTIONS]"
 CARE_MARKER = "ท่านสามารถเข้ามาพบแพทย์ที่"
+AXIS_MARKER = "ผลจับคู่หลักฐานกับ 39 แกน (ยังไม่ให้คะแนน)"
 
 PERSONA_RULES = (
     f"คุณชื่อ{AI_NAME} เป็นผู้ช่วย AI ของ TSPI แทนตัวเองว่า \"{AI_NAME}\" ใช้คำลงท้าย \"ค่ะ/คะ\" "
@@ -57,10 +58,10 @@ def strip_care(answer: str) -> str:
 
 
 def strip_closing(text: str) -> str:
-    """ตัดคำปิดท้ายออกจากข้อความเก่าของกานดา กันชื่อคนไข้หลุดไปกับประวัติแชท"""
+    """ตัดผลจับคู่แกนและคำปิดท้ายออกจากข้อความเก่า กันชื่อคนไข้หลุดและกัน LLM ลอกเลขแกน"""
     value = str(text or '')
-    index = value.find(CARE_MARKER)
-    return value[:index].strip() if index >= 0 else value
+    positions = [at for at in (value.find(AXIS_MARKER), value.find(CARE_MARKER)) if at >= 0]
+    return value[:min(positions)].strip() if positions else value
 
 
 def care_closing(display_name: Optional[str] = '', can_request: bool = True) -> str:

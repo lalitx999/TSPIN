@@ -27,7 +27,7 @@ from .library import library_engine
 from .soap import soap_structurer
 from .reasoning import biological_reasoner
 from .guardrail import ClinicalGuardrail
-from . import kanda, red_flags
+from . import axis_evidence, axis_registry, kanda, red_flags
 
 logger = logging.getLogger("tspi.ai_service")
 
@@ -77,6 +77,8 @@ def load_knowledge():
                 for ax in dom.get('axes', []):
                     ax_copy = dict(ax)
                     ax_copy['domain_title'] = dom.get('title')
+                    if ax_copy.get('axis_id') in axis_registry.OFFICIAL_39_AXES:
+                        ax_copy['name'] = axis_registry.canonical_name(ax_copy['axis_id'])
                     all_axes.append(ax_copy)
             KNOWLEDGE_STORE['axes'] = all_axes
 
@@ -826,7 +828,7 @@ TOPIC_KEYWORDS = {
     'ลำไส้': 16, 'ท้องผูก': 16, 'ย่อย': 16, 'leaky gut': 16, 'ลำไส้รั่ว': 16,
     'หลอดเลือด': 20, 'ความดัน': 20, 'vascular': 20,
     'แผล': 24, 'ซ่อมแซม': 24, 'คอลลาเจน': 25,
-    'กล้ามเนื้อ': 28, 'กระดูก': 26,
+    'กล้ามเนื้อ': 28, 'กระดูก': 29,
     'ฮอร์โมน': 31, 'ไทรอยด์': 33, 'thyroid': 33,
     'นอน': 34, 'เครียด': 34, 'สมอง': 34, 'ความจำ': 34,
     'ไต': 35, 'หัวใจ': 35,
@@ -1113,7 +1115,7 @@ ASSISTANT_REFUSAL = (
     " ลองถามเรื่องโรค อาการ หรือการรักษาที่สนใจ หรือทักเจ้าหน้าที่ทาง LINE ได้เลยค่ะ"
 )
 ASSISTANT_SYSTEM_PROMPT = (
-    kanda.PERSONA_RULES + "\nตอบเป็นภาษาไทย สุภาพ อบอุ่น เข้าใจง่าย ไม่เกิน 8 ประโยค ไม่นับคำปิดท้ายที่ระบบเติมให้\n"
+    kanda.PERSONA_RULES + "\n" + axis_evidence.PROMPT_RULE + "\nตอบเป็นภาษาไทย สุภาพ อบอุ่น เข้าใจง่าย ไม่เกิน 8 ประโยค ไม่นับคำปิดท้ายที่ระบบเติมให้\n"
     "กฎที่ห้ามละเมิด:\n"
     "1. ถ้าคำถามเป็นงานที่ไม่เกี่ยวกับ " + ASSISTANT_SCOPE_TEXT + " เช่น เขียนโค้ด ทำการบ้าน แปลเอกสาร คณิตศาสตร์ "
     "ให้ตอบคำเดียวว่า " + ASSISTANT_OUT_OF_SCOPE_TOKEN + "\n"
@@ -1234,6 +1236,25 @@ class AssistantChatRequest(BaseModel):
     care_can_request: bool = Field(default=False, description="ช่องทางนี้ส่งคำขอพบแพทย์เข้าคิวได้จริงหรือไม่")
 
 
+def _context_for_evidence(context: List[Dict[str, str]], axis_result: axis_evidence.AxisAssessment) -> List[Dict[str, str]]:
+    """เมื่อกฎจับคู่แกนแล้ว ใช้เฉพาะข้อมูลคลินิก ไม่ส่งเอกสารแกนที่ค้นจากคำสำคัญ เพราะทำให้ LLM สรุปกลไกเกินหลักฐาน"""
+    if not axis_result:
+        return context
+    return [item for item in context if str(item.get('title', '')).startswith('ข้อมูลคลินิก:')]
+
+
+def _drop_dangling_citations(text: str, source_count: int) -> str:
+    """เลขอ้างอิงที่ไม่มีเอกสารให้เปิดดูจะทำให้คนไข้เข้าใจผิด จึงตัดออก"""
+    return re.sub(r'\s*\[(\d+)\]', lambda m: m.group(0) if 1 <= int(m.group(1)) <= source_count else '', text)
+
+
+def _with_axis_block(text: str, axis_result: axis_evidence.AxisAssessment) -> str:
+    """ใช้เลขแกนจากกฎเท่านั้น และตัดบรรทัดที่ LLM เดาแกนเองออก"""
+    answer = _strip_leaked_tokens(axis_result.clean_answer(text))
+    block = axis_result.render()
+    return f"{answer}\n\n{block}" if block else answer
+
+
 def _with_care_closing(text: str, wants_care: bool, display_name: Optional[str], can_request: bool) -> str:
     """เติมคำปิดท้ายหลังผ่านตัวกรองแล้ว เพื่อไม่ให้ชื่อคนไข้เข้า LLM หรือถูกกรองเป็นคำวินิจฉัย"""
     if not wants_care:
@@ -1272,10 +1293,11 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
         clean, _faces = MediaSanitizer.blur_faces(raw_bytes, safety_margin=0.25)
         sent_images.append({"data": _shrink_image(clean), "mime_type": "image/jpeg"})
 
-    context = retrieve_tspi_knowledge(question)
+    axis_result = axis_evidence.assess(raw_question, [m.content for m in history[:-1] if m.role == 'user'])
+    context = _context_for_evidence(retrieve_tspi_knowledge(question), axis_result)
     knowledge = "\n\n".join(f"[{i + 1}] {c['title']}\n{c['text']}" for i, c in enumerate(context)) \
         or "(ไม่พบเอกสารของคลินิกที่ตรงกับคำถามนี้)"
-    patient_block = _format_patient_context_block(req.patient_context)
+    patient_block = axis_result.prompt_block() + _format_patient_context_block(req.patient_context)
     system_prompt = ASSISTANT_SYSTEM_PROMPT
     if sent_images:
         system_prompt += (
@@ -1303,7 +1325,10 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     wants_care = kanda.wants_care_offer(answer)
     checked = line_chat_safety(kanda.strip_care(answer), patient_texts=[m.content for m in history if m.role == 'user'])
     wants_care = (wants_care and checked["blocked"] != "dosage") or checked["blocked"] == "diagnosis"
-    final = _with_care_closing(_strip_leaked_tokens(checked["text"]), wants_care, req.display_name, req.care_can_request)
+    wants_care = axis_result.resolve_care(wants_care)
+    cited_text = _drop_dangling_citations(checked["text"], len(sources))
+    final = _with_care_closing(_with_axis_block(cited_text, axis_result), wants_care, req.display_name,
+                               req.care_can_request)
     # answer = มีเอกสารคลินิกรองรับ, general = ความรู้ทั่วไปจาก AI ล้วน
     return {"answer": final, "kind": "answer" if sources else "general", "sources": sources, "care_options": wants_care,
             "blocked": checked["blocked"], **meta}
@@ -1316,7 +1341,7 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
 LINE_CHAT_HISTORY_LIMIT = 20
 LINE_INTAKE_COMPLETE_TOKEN = "[INTAKE_COMPLETE]"
 LINE_CHAT_SYSTEM_PROMPT = (
-    kanda.PERSONA_RULES + "\nคุณคุยกับผู้ป่วยทางแชท LINE ตอบเป็นภาษาไทย สุภาพ อบอุ่น เป็นกันเอง "
+    kanda.PERSONA_RULES + "\n" + axis_evidence.PROMPT_RULE + "\nคุณคุยกับผู้ป่วยทางแชท LINE ตอบเป็นภาษาไทย สุภาพ อบอุ่น เป็นกันเอง "
     "เข้าใจง่าย และปรับระดับภาษาให้เหมาะกับ <ข้อมูลแฟ้มผู้ป่วย>\n"
     "แยกจังหวะการคุยให้ฉลาด (ดูประวัติแชท + <ข้อมูลแฟ้มผู้ป่วย> ก่อนตอบทุกครั้ง):\n"
     "1. ถ้าผู้ป่วยถามความรู้สุขภาพหรือบริการคลินิก (ไม่ได้เล่าอาการ): ตอบจาก <ความรู้> ของคลินิกก่อนเสมอ "
@@ -1407,9 +1432,10 @@ async def line_chat_endpoint(req: LineChatRequest):
         clean, _faces = MediaSanitizer.blur_faces(raw_bytes, safety_margin=0.25)
         sent_images.append({"data": _shrink_image(clean), "mime_type": "image/jpeg"})
 
-    context = retrieve_tspi_knowledge(question)
+    axis_result = axis_evidence.assess(raw_q, [m.content for m in history[:-1] if m.role == 'user'])
+    context = _context_for_evidence(retrieve_tspi_knowledge(question), axis_result)
     knowledge = "\n\n".join(f"{c['title']}\n{c['text']}" for c in context) or "(ไม่มีข้อมูลคลินิกที่เกี่ยวกับข้อความนี้)"
-    patient_block = _format_patient_context_block(req.patient_context)
+    patient_block = axis_result.prompt_block() + _format_patient_context_block(req.patient_context)
     conv_messages = [
         {"role": m.role, "content": _sanitize_history_turn(m.role, m.content)}
         for m in history[:-1]
@@ -1433,9 +1459,10 @@ async def line_chat_endpoint(req: LineChatRequest):
     if checked["blocked"]:
         is_summary = False
     wants_care = (wants_care and checked["blocked"] != "dosage") or checked["blocked"] == "diagnosis"
+    wants_care = axis_result.resolve_care(wants_care)
     sources = _patient_friendly_sources(context)
     return {
-        "answer": _with_care_closing(_strip_leaked_tokens(checked["text"]), wants_care, req.display_name, True),
+        "answer": _with_care_closing(_with_axis_block(checked["text"], axis_result), wants_care, req.display_name, True),
         "care_options": wants_care,
         "kind": "summary" if is_summary else ("answer" if sources else "general"),
         "is_summary": is_summary,

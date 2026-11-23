@@ -807,3 +807,8 @@
 
 .ai-care-box { margin-top: .75rem; padding: .875rem 1rem; border: 1px solid #BFDBFE; border-radius: 14px; background: #EFF6FF; }
 .ai-care-box p { margin-bottom: .6rem; }
+
+.ai-axes-box { margin-top: .75rem; padding: .875rem 1rem; border: 1px solid #CBD5E1; border-radius: 14px; background: #F8FAFC; font-size: .925rem; }
+.ai-axes-box p { margin: .55rem 0 .15rem; font-weight: 600; }
+.ai-axes-box > div:first-of-type p { margin-top: 0; color: #475569; }
+.ai-axes-box ul { margin-bottom: .25rem; padding-left: 1.1rem; }

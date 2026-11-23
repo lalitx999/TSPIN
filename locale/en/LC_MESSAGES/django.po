@@ -1255,8 +1255,8 @@ msgid "ไปยังแชทคนไข้เต็มรูปแบบ"
 msgstr "Go to the full patient chat"
 
 #: templates/core/assistant.html:129
-msgid "วันนี้ให้ TSPI AI ช่วยเรื่องอะไรดีคะ"
-msgstr "What can TSPI AI help you with today?"
+msgid "วันนี้ให้กานดาช่วยเรื่องอะไรดีคะ"
+msgstr "What can Kanda help you with today?"
 
 #: templates/core/assistant.html:130
 msgid "ถามข้อมูลสุขภาพ 39 แกน หรืออาการเบื้องต้นได้เลย (ทดลองฟรี 5 ครั้ง ไม่เก็บข้อมูล)"
@@ -1341,8 +1341,8 @@ msgid "เล่าอาการที่เป็นอยู่ได้เ�
 msgstr "Describe your symptoms..."
 
 #: templates/core/assistant.html:248
-msgid "ถาม TSPI AI..."
-msgstr "Ask TSPI AI..."
+msgid "ถามกานดา..."
+msgstr "Ask Kanda..."
 
 #: templates/core/assistant.html:255
 msgid "พูดด้วยเสียงภาษาไทย"
@@ -2653,8 +2653,8 @@ msgid "พิมพ์ข้อความถึงผู้ช่วย"
 msgstr "Type a message to the assistant"
 
 #: templates/portal_patient/assistant.html:307
-msgid "ขอความช่วยเหลือจาก TSPI AI..."
-msgstr "Ask TSPI AI for help..."
+msgid "ขอความช่วยเหลือจากกานดา..."
+msgstr "Ask Kanda for help..."
 
 #: templates/portal_patient/assistant.html:315
 msgid "พูดด้วยเสียงเพื่อพิมพ์"
@@ -3699,3 +3699,21 @@ msgstr "Consent and PDPA"
 #: templates/portal_patient/settings.html:47
 msgid "อ่านข้อตกลงการใช้ข้อมูล"
 msgstr "Read the data use agreement"
+
+msgid "ทักเจ้าหน้าที่ทาง LINE"
+msgstr "Message staff on LINE"
+
+msgid "ลงทะเบียนผู้ป่วย"
+msgstr "Patient registration"
+
+msgid "นัดพบแพทย์ที่คลินิก"
+msgstr "Book a clinic visit"
+
+msgid "ปรึกษาแพทย์ทางไกล"
+msgstr "Telemedicine consult"
+
+msgid "กานดารับเรื่องแล้วค่ะ"
+msgstr "Kanda has received your request"
+
+msgid "ทีมแพทย์จะติดต่อกลับโดยเร็วที่สุด หากอาการแย่ลงกรุณาโทร 1669 ทันที"
+msgstr "The medical team will contact you as soon as possible. If symptoms worsen, call 1669 immediately."

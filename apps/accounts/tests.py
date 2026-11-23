@@ -891,7 +891,7 @@ class AIServiceAuthTests(TestCase):
         data, llm = self._line_chat('**เป็นมา** นานแค่ไหนแล้วครับ')
         self.assertEqual(data['answer'], 'เป็นมา นานแค่ไหนแล้วครับ')  # ตัด markdown ที่ LINE แสดงไม่ได้
         system = llm.call_args.kwargs['messages'][0]['content']
-        for rule in ('ถามทีละ 1 คำถาม', 'ห้ามเด็ดขาด', 'บอกหรือเดาว่าผู้ป่วยเป็นโรคอะไร', 'ขนาดยา', 'ผลิตภัณฑ์', 'การบ้าน'):
+        for rule in ('ถามทีละ 1 คำถาม', 'ห้ามเด็ดขาด', 'ฟันธงว่าผู้ป่วยเป็นโรคใด', 'ขนาดยา', 'ผลิตภัณฑ์', 'การบ้าน'):
             self.assertIn(rule, system)
 
     def test_line_chat_replaces_dosage_or_diagnosis_with_safe_reply(self):

@@ -804,3 +804,6 @@
 }
 
 .ai-emergency-text { display: block; white-space: pre-line; }
+
+.ai-care-box { margin-top: .75rem; padding: .875rem 1rem; border: 1px solid #BFDBFE; border-radius: 14px; background: #EFF6FF; }
+.ai-care-box p { margin-bottom: .6rem; }

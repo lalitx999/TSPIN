@@ -30,8 +30,8 @@ DAILY_LIMIT_PER_USER = 30
 HISTORY_MESSAGES = 20
 HISTORY_WINDOW = timedelta(hours=24)
 MAX_ANSWER_CHARS = 3500
-UNAVAILABLE_TEXT = 'ขออภัยครับ ตอนนี้ผู้ช่วย AI ไม่พร้อมใช้งาน ลองใหม่อีกครั้ง หรือพิมพ์ "ปิดบอท" แล้วฝากข้อความถึงเจ้าหน้าที่ได้ครับ'
-LIMIT_TEXT = 'วันนี้คุยกับผู้ช่วย AI ครบจำนวนแล้วครับ พรุ่งนี้คุยต่อได้ ทีมแพทย์ยังอ่านข้อความที่ส่งมาได้ตามปกติ'
+UNAVAILABLE_TEXT = 'ขออภัยค่ะ ตอนนี้ผู้ช่วย AI ไม่พร้อมใช้งาน ลองใหม่อีกครั้ง หรือพิมพ์ "ปิดบอท" แล้วฝากข้อความถึงเจ้าหน้าที่ได้ค่ะ'
+LIMIT_TEXT = 'วันนี้คุยกับผู้ช่วย AI ครบจำนวนแล้วค่ะ พรุ่งนี้คุยต่อได้ ทีมแพทย์ยังอ่านข้อความที่ส่งมาได้ตามปกติ'
 EMERGENCY_TEXT = (
     "หากมีอาการแน่นหน้าอก หายใจลำบาก หมดสติ หรือแขนขาอ่อนแรง กรุณาโทร 1669 หรือไปโรงพยาบาลที่ใกล้ที่สุดทันที\n"
     "ทีมแพทย์ได้รับแจ้งแล้วเช่นกัน"
@@ -92,7 +92,7 @@ def _answer_voice(line_user_id: str, patient, audio: bytes, content_type: str, r
         transcript = transcribe(audio, content_type)
         if not transcript:
             _send(line_user_id, reply_token, text_message(
-                'ได้รับข้อความเสียงแล้วครับ เก็บไว้ให้ทีมแพทย์ฟังแล้ว แต่ผู้ช่วยฟังเสียงนี้ไม่ได้ รบกวนพิมพ์เล่าสั้น ๆ ได้ไหมครับ'))
+                'ได้รับข้อความเสียงแล้วค่ะ เก็บไว้ให้ทีมแพทย์ฟังแล้ว แต่ผู้ช่วยฟังเสียงนี้ไม่ได้ รบกวนพิมพ์เล่าสั้น ๆ ได้ไหมคะ'))
             return
         box = Box.objects.filter(pk=box_id).first()
         if box:
@@ -187,7 +187,7 @@ def _ask_ai(line_user: LineUser, patient, text: str, box_id=None, images_b64=Non
     if not allowed:
         return text_message(budget_msg)
     box = Box.objects.filter(pk=box_id).first() if box_id else None
-    payload = {'messages': _history(line_user, text, box=box)}
+    payload = {'messages': _history(line_user, text, box=box), 'display_name': getattr(patient, 'first_name', '') or ''}
     patient_ctx = services_intake.build_anonymous_patient_context(patient)
     if patient_ctx:
         payload['patient_context'] = patient_ctx

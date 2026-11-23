@@ -47,10 +47,12 @@ def intake_list_view(request: HttpRequest) -> HttpResponse:
 
 
 def _ordered(qs):
-    """ฉุกเฉินขึ้นก่อน แล้วเรียงตามข้อความล่าสุด"""
+    """ฉุกเฉินขึ้นก่อน ตามด้วยคนที่ขอพบแพทย์ แล้วเรียงตามข้อความล่าสุด"""
     return (
         qs.select_related('patient')
-        .annotate(urgent_first=Case(When(contents__red_flag=True, then=Value(0)), default=Value(1), output_field=IntegerField()))
+        .annotate(urgent_first=Case(When(contents__red_flag=True, then=Value(0)),
+                                    When(contents__has_key='care_request', then=Value(1)),
+                                    default=Value(2), output_field=IntegerField()))
         .order_by('urgent_first', '-last_activity_at', '-created_at')
     )
 

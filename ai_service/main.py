@@ -27,7 +27,7 @@ from .library import library_engine
 from .soap import soap_structurer
 from .reasoning import biological_reasoner
 from .guardrail import ClinicalGuardrail
-from . import red_flags
+from . import kanda, red_flags
 
 logger = logging.getLogger("tspi.ai_service")
 
@@ -1113,7 +1113,7 @@ ASSISTANT_REFUSAL = (
     " ลองถามเรื่องโรค อาการ หรือการรักษาที่สนใจ หรือทักเจ้าหน้าที่ทาง LINE ได้เลยค่ะ"
 )
 ASSISTANT_SYSTEM_PROMPT = (
-    "คุณคือผู้ช่วยให้ข้อมูลสุขภาพของคลินิก TSPI ตอบเป็นภาษาไทย สุภาพ อบอุ่น เข้าใจง่าย ไม่เกิน 8 ประโยค\n"
+    kanda.PERSONA_RULES + "\nตอบเป็นภาษาไทย สุภาพ อบอุ่น เข้าใจง่าย ไม่เกิน 8 ประโยค ไม่นับคำปิดท้ายที่ระบบเติมให้\n"
     "กฎที่ห้ามละเมิด:\n"
     "1. ถ้าคำถามเป็นงานที่ไม่เกี่ยวกับ " + ASSISTANT_SCOPE_TEXT + " เช่น เขียนโค้ด ทำการบ้าน แปลเอกสาร คณิตศาสตร์ "
     "ให้ตอบคำเดียวว่า " + ASSISTANT_OUT_OF_SCOPE_TOKEN + "\n"
@@ -1122,9 +1122,9 @@ ASSISTANT_SYSTEM_PROMPT = (
     "2. ตอบจาก <ความรู้> ของคลินิกก่อนเสมอ และอ้างอิงด้วยหมายเลข เช่น [1] ทุกประโยคที่มาจากความรู้นั้น\n"
     "3. ถ้าความรู้ของคลินิกไม่พอหรือไม่มี ให้เสริมด้วยความรู้ทางการแพทย์ทั่วไปที่เป็นที่ยอมรับ โดยขึ้นบรรทัดใหม่ว่า \""
     + ASSISTANT_GENERAL_HEADING + "\" แล้วจึงเขียน ห้ามใส่หมายเลขอ้างอิงในส่วนนี้ และห้ามอ้างว่าเป็นข้อมูลของคลินิก\n"
-    "4. ห้ามวินิจฉัยโรค ห้ามแนะนำยา ขนาดยา หรือบอกว่าผู้ใช้ควรใช้ผลิตภัณฑ์ใด การรักษาและการเลือกผลิตภัณฑ์ต้องผ่านแพทย์\n"
+    "4. ระบุได้เฉพาะโรคหรือภาวะที่อาจเกี่ยวข้อง ห้ามฟันธงว่าเป็นโรค ห้ามแนะนำยา ขนาดยา หรือบอกว่าผู้ใช้ควรใช้ผลิตภัณฑ์ใด การรักษาและการเลือกผลิตภัณฑ์ต้องผ่านแพทย์\n"
     "5. ถ้าผู้ใช้ถามความรู้ทั่วไป ให้ตอบให้ครบถ้วนโดยไม่ต้องซักประวัติ แต่ถ้าผู้ใช้เล่าอาการ ให้ดู <ข้อมูลแฟ้มผู้ป่วย> "
-    "เพื่อไม่ถามซ้ำสิ่งที่บันทึกไว้แล้ว ถามข้อมูลเพิ่มที่ยังขาด 1 คำถาม และแนะนำให้ส่งข้อมูลให้แพทย์ของคลินิกตรวจ"
+    "เพื่อไม่ถามซ้ำสิ่งที่บันทึกไว้แล้ว ถ้ามีข้อมูลพอให้บอกภาวะที่อาจเกี่ยวข้อง ถ้ายังไม่พอให้ถามข้อมูลที่ขาด 1 คำถาม"
 )
 
 
@@ -1158,7 +1158,7 @@ def _sanitize_history_turn(role: str, content: str) -> str:
     text = str(content or '')[:1500]
     if role == 'user':
         return TextDeidentifier.sanitize(text)["sanitized_text"][:1500]
-    return _strip_leaked_tokens(text)
+    return _strip_leaked_tokens(kanda.strip_closing(text))
 
 
 def _patient_friendly_sources(context: List[Dict[str, str]]) -> List[str]:
@@ -1230,6 +1230,15 @@ class AssistantChatRequest(BaseModel):
     images_base64: Optional[List[AssistantImageItem]] = Field(default=None, description="ภาพประกอบที่ผู้ป่วยแนบมา (สูงสุด 3 ภาพ)")
     patient_context: Optional[Dict[str, Any]] = Field(default=None, description="บริบทผู้ป่วยแบบไม่ระบุตัวตน")
     staff_alerted: bool = Field(default=False, description="Django ส่งเคสนี้เข้าคิวด่วนของทีมแพทย์แล้วหรือไม่")
+    display_name: Optional[str] = Field(default="", description="ชื่อเรียกในคำปิดท้าย ไม่ถูกส่งให้ LLM")
+    care_can_request: bool = Field(default=False, description="ช่องทางนี้ส่งคำขอพบแพทย์เข้าคิวได้จริงหรือไม่")
+
+
+def _with_care_closing(text: str, wants_care: bool, display_name: Optional[str], can_request: bool) -> str:
+    """เติมคำปิดท้ายหลังผ่านตัวกรองแล้ว เพื่อไม่ให้ชื่อคนไข้เข้า LLM หรือถูกกรองเป็นคำวินิจฉัย"""
+    if not wants_care:
+        return text
+    return f"{text}\n\n{kanda.care_closing(display_name, can_request=can_request)}"
 
 
 @app.post("/api/ai/assistant/chat")
@@ -1243,7 +1252,7 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     history = [m for m in req.messages if m.role in ('user', 'assistant') and (m.content.strip() or req.images_base64)][-8:]
     if not history or history[-1].role != 'user':
         raise HTTPException(status_code=400, detail="ข้อความสุดท้ายต้องเป็นคำถามของผู้ใช้")
-    raw_question = history[-1].content.strip() or "ผู้ป่วยแนบรูปภาพนี้มาสอบถาม โปรดอธิบายสิ่งที่สังเกตเห็นเบื้องต้นอย่างระมัดระวังและซักถามอาการประกอบ โดยห้ามวินิจฉัยโรค"
+    raw_question = history[-1].content.strip() or "ผู้ป่วยแนบรูปภาพนี้มาสอบถาม โปรดอธิบายสิ่งที่สังเกตเห็นเบื้องต้นอย่างระมัดระวังและซักถามอาการประกอบ โดยห้ามฟันธงโรค"
     question = TextDeidentifier.sanitize(raw_question)["sanitized_text"][:2000]
 
     # ตรวจจากข้อความดิบ เพราะตัวลบข้อมูลระบุตัวตนอาจแก้คำในประโยคอาการได้
@@ -1271,7 +1280,7 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     if sent_images:
         system_prompt += (
             "\n6. ผู้ใช้ได้แนบรูปภาพมาด้วย ให้อธิบายสิ่งที่สังเกตเห็นเป็นข้อมูลเบื้องต้นและซักถามอาการประกอบ "
-            "ห้ามวินิจฉัยโรคจากภาพ ห้ามระบุชื่อโรค และแนะนำให้ส่งภาพให้แพทย์ของคลินิกตรวจเพิ่มเติม"
+            "ห้ามวินิจฉัยโรคจากภาพแบบฟันธง บอกได้เฉพาะภาวะที่อาจเกี่ยวข้อง และแนะนำให้ส่งภาพให้แพทย์ของคลินิกตรวจเพิ่มเติม"
         )
     conv_messages = [
         {"role": m.role, "content": _sanitize_history_turn(m.role, m.content)}
@@ -1291,9 +1300,13 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
                 "kind": "unavailable", "sources": sources, **meta}
     if ASSISTANT_OUT_OF_SCOPE_TOKEN in answer[:40]:
         return {"answer": ASSISTANT_REFUSAL, "kind": "out_of_scope", "sources": [], **meta}
-    guarded = ClinicalGuardrail.sanitize_and_guard(answer)
+    wants_care = kanda.wants_care_offer(answer)
+    checked = line_chat_safety(kanda.strip_care(answer), patient_texts=[m.content for m in history if m.role == 'user'])
+    wants_care = (wants_care and checked["blocked"] != "dosage") or checked["blocked"] == "diagnosis"
+    final = _with_care_closing(_strip_leaked_tokens(checked["text"]), wants_care, req.display_name, req.care_can_request)
     # answer = มีเอกสารคลินิกรองรับ, general = ความรู้ทั่วไปจาก AI ล้วน
-    return {"answer": _strip_leaked_tokens(guarded["safe_text"]), "kind": "answer" if sources else "general", "sources": sources, **meta}
+    return {"answer": final, "kind": "answer" if sources else "general", "sources": sources, "care_options": wants_care,
+            "blocked": checked["blocked"], **meta}
 
 
 # ==============================================================================
@@ -1303,8 +1316,8 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
 LINE_CHAT_HISTORY_LIMIT = 20
 LINE_INTAKE_COMPLETE_TOKEN = "[INTAKE_COMPLETE]"
 LINE_CHAT_SYSTEM_PROMPT = (
-    "คุณคือผู้ช่วย AI ของคลินิก TSPI ที่คุยกับผู้ป่วยทางแชท LINE ตอบเป็นภาษาไทย สุภาพ อบอุ่น เป็นกันเอง "
-    "เข้าใจง่าย ปรับระดับภาษาให้เหมาะกับ <ข้อมูลแฟ้มผู้ป่วย> และใช้คำลงท้ายว่า \"ครับ\"\n"
+    kanda.PERSONA_RULES + "\nคุณคุยกับผู้ป่วยทางแชท LINE ตอบเป็นภาษาไทย สุภาพ อบอุ่น เป็นกันเอง "
+    "เข้าใจง่าย และปรับระดับภาษาให้เหมาะกับ <ข้อมูลแฟ้มผู้ป่วย>\n"
     "แยกจังหวะการคุยให้ฉลาด (ดูประวัติแชท + <ข้อมูลแฟ้มผู้ป่วย> ก่อนตอบทุกครั้ง):\n"
     "1. ถ้าผู้ป่วยถามความรู้สุขภาพหรือบริการคลินิก (ไม่ได้เล่าอาการ): ตอบจาก <ความรู้> ของคลินิกก่อนเสมอ "
     "ถ้าไม่มีใน <ความรู้> ให้ขึ้นบรรทัดใหม่ว่า \"" + ASSISTANT_GENERAL_HEADING + "\" แล้วให้คำแนะนำทั่วไปที่ปลอดภัย "
@@ -1317,33 +1330,32 @@ LINE_CHAT_SYSTEM_PROMPT = (
     "3. จบการสนทนาให้เป็น: เมื่อได้ข้อมูลครบแล้ว หรือผู้ป่วยส่งสัญญาณว่าครบแล้ว/ขอบคุณ (เช่น \"ประมาณนี้\", \"ครบแล้ว\", \"ขอบคุณ\"): "
     "ให้ขึ้นบรรทัดแรกด้วยคำว่า " + LINE_INTAKE_COMPLETE_TOKEN + " แล้วเขียน:\n"
     "   - สรุปอาการและประวัติที่ได้รับเป็นข้อย่อย (ระบุเฉพาะชื่อยาที่ผู้ป่วยแจ้ง ห้ามใส่ตัวเลขขนาดยา)\n"
-    "   - คำแนะนำดูแลตัวเองเบื้องต้น (พักผ่อน ดื่มน้ำ อาหาร) และอาการเตือนที่ควรรีบพบแพทย์\n"
+    "   - โรคหรือภาวะที่อาจเกี่ยวข้อง คำแนะนำดูแลตัวเองเบื้องต้น (พักผ่อน ดื่มน้ำ อาหาร) และอาการเตือนที่ควรรีบพบแพทย์\n"
     "   - บอกว่าทีมแพทย์พร้อมเปิดอ่านสรุปนี้แล้ว และห้ามถามคำถามซักประวัติต่อ\n"
-    "4. ถ้ามีรูปภาพแนบมา ให้อธิบายสิ่งที่สังเกตเห็นเบื้องต้นอย่างระมัดระวังและซักถามอาการประกอบ ห้ามวินิจฉัยโรคจากภาพ\n"
+    "4. ถ้ามีรูปภาพแนบมา ให้อธิบายสิ่งที่สังเกตเห็นเบื้องต้นอย่างระมัดระวังและซักถามอาการประกอบ ห้ามวินิจฉัยโรคจากภาพแบบฟันธง\n"
     "ห้ามเด็ดขาด:\n"
-    "- บอกหรือเดาว่าผู้ป่วยเป็นโรคอะไร ถ้าถูกถาม ให้ตอบว่าผู้ช่วยบอกไม่ได้ แพทย์จะเป็นผู้ประเมิน\n"
+    "- ฟันธงว่าผู้ป่วยเป็นโรคใด ถ้าถูกถาม ให้บอกภาวะที่อาจเกี่ยวข้องและย้ำว่าแพทย์เป็นผู้วินิจฉัย\n"
     "- แนะนำยา ชื่อยา ขนาดยา หรือให้หยุดหรือปรับยาที่แพทย์สั่ง (เวลาทวนยาที่ผู้ป่วยกินอยู่ ห้ามใส่ขนาดยาเช่น 10 mg หรือ 500 มก.)\n"
     "- เลือกหรือแนะนำผลิตภัณฑ์ชิ้นใดให้ บอกได้แค่ว่าคลินิกมีผลิตภัณฑ์ การเลือกต้องผ่านแพทย์ "
     "หรือพิมพ์ \"ปิดบอท\" เพื่อคุยกับเจ้าหน้าที่\n"
-    "- แปลผลแล็บออกมาเป็นการวินิจฉัย\n"
+    "- สรุปผลแล็บเป็นการวินิจฉัยแบบฟันธง (บอกได้ว่าค่าใดผิดปกติและอาจเกี่ยวข้องกับภาวะใด)\n"
     "คุยเรื่องอื่น: ทักทายหรือขอบคุณตอบรับสั้น ๆ อย่างสุภาพ แล้วถามว่ามีเรื่องสุขภาพให้ช่วยไหม ถ้าขอให้ทำงานที่ไม่เกี่ยวกับสุขภาพหรือคลินิก "
     "เช่น การบ้าน เขียนโค้ด แปลเอกสาร ให้ปฏิเสธอย่างสุภาพใน 1 ประโยค\n"
     "รูปแบบ: จัดย่อหน้าหรือข้อย่อยด้วย \"-\" ให้อ่านง่ายบนมือถือ ไม่ใช้ markdown (ห้ามใช้ ** # หรือตาราง) ไม่ใส่หมายเลขอ้างอิง [1]"
 )
 LINE_CHAT_MEDICATION_REPLY = (
-    "เรื่องยาและขนาดยา ผู้ช่วยแนะนำไม่ได้ครับ ต้องให้แพทย์หรือเภสัชกรเป็นผู้แนะนำ "
-    "ทีมแพทย์ของคลินิกจะเห็นข้อความนี้ เล่าอาการเพิ่มเติมได้เลยครับ"
+    "เรื่องยาและขนาดยา กานดาแนะนำไม่ได้ค่ะ ต้องให้แพทย์หรือเภสัชกรเป็นผู้แนะนำ "
+    "ทีมแพทย์ของคลินิกจะเห็นข้อความนี้ เล่าอาการเพิ่มเติมได้เลยค่ะ"
 )
 # ตัวเลขตามด้วยหน่วยยา = ขนาดยา ถือว่าหลุดกฎ ใช้ข้อความปลอดภัยแทนทั้งคำตอบ
-_DOSAGE_PATTERN = re.compile(r"\d+(?:[.,]\d+)?\s*(?:มก\.?|มิลลิกรัม|mg|ม\.ก\.|มล\.?|มิลลิลิตร|ml|ไมโครกรัม|mcg|เม็ด|แคปซูล)",
+# หน่วยความเข้มข้นของผลแล็บ เช่น 156 mg/dL ไม่ใช่ขนาดยา แต่ 500 mg/วัน ยังถือเป็นขนาดยา
+_DOSAGE_PATTERN = re.compile(r"\d+(?:[.,]\d+)?\s*(?:มก\.?|มิลลิกรัม|mg|ม\.ก\.|มล\.?|มิลลิลิตร|ml|ไมโครกรัม|mcg|เม็ด|แคปซูล)"
+                             r"(?!\.?\s*/\s*(?:d?l\b|ml\b|ดล|เดซิลิตร|ลิตร|มล))",
                              re.IGNORECASE)
 _MARKDOWN_NOISE = re.compile(r"\*\*|__|^#+\s*", re.MULTILINE)
 
 
-LINE_CHAT_DIAGNOSIS_REPLY = (
-    "ผู้ช่วยบอกไม่ได้ว่าเป็นโรคอะไรครับ แพทย์จะเป็นผู้ประเมิน ทีมแพทย์ของคลินิกจะอ่านข้อความนี้ "
-    "เล่าอาการเพิ่มเติมได้เลยครับ"
-)
+LINE_CHAT_DIAGNOSIS_REPLY = kanda.DEFINITE_REPLY
 
 
 def line_chat_safety(answer: str, patient_texts: Optional[List[str]] = None) -> Dict[str, Any]:
@@ -1351,14 +1363,14 @@ def line_chat_safety(answer: str, patient_texts: Optional[List[str]] = None) -> 
     ตรวจคำตอบก่อนส่งถึงผู้ป่วย:
     - หลุดขนาดยาที่ AI เสนอเอง -> ใช้ข้อความปลอดภัยแทนทั้งคำตอบ
     - ยกเว้นขนาดยาที่ผู้ป่วยเป็นคนพิมพ์เล่ามาเองในแชท (เพื่อไม่ให้บล็อกตัวเองตอน AI สรุปยาเดิม)
-    - หลุดคำวินิจฉัย -> ใช้ข้อความปลอดภัยแทนทั้งคำตอบ และตัด markdown ที่ LINE แสดงไม่ได้
+    - หลุดคำฟันธงโรค -> ใช้ข้อความปลอดภัยแทนทั้งคำตอบ และตัด markdown ที่ LINE แสดงไม่ได้
     """
     patient_blob = " ".join(patient_texts or []).lower()
     patient_dosages = {m.group(0).strip().lower() for m in _DOSAGE_PATTERN.finditer(patient_blob)}
     for m in _DOSAGE_PATTERN.finditer(answer):
         if m.group(0).strip().lower() not in patient_dosages:
             return {"text": LINE_CHAT_MEDICATION_REPLY, "blocked": "dosage"}
-    if ClinicalGuardrail.check_forbidden_assertions(answer)[0]:
+    if kanda.has_definite_claim(answer):
         return {"text": LINE_CHAT_DIAGNOSIS_REPLY, "blocked": "diagnosis"}
     return {"text": _MARKDOWN_NOISE.sub("", answer).strip(), "blocked": ""}
 
@@ -1367,6 +1379,7 @@ class LineChatRequest(BaseModel):
     messages: List[AssistantMessage] = Field(..., description="บทสนทนาใน LINE (ข้อความสุดท้ายคือของผู้ป่วย)")
     images_base64: Optional[List[AssistantImageItem]] = Field(default=None, description="ภาพที่ผู้ป่วยส่งใน LINE")
     patient_context: Optional[Dict[str, Any]] = Field(default=None, description="บริบทผู้ป่วยแบบไม่ระบุตัวตน")
+    display_name: Optional[str] = Field(default="", description="ชื่อเรียกในคำปิดท้าย ไม่ถูกส่งให้ LLM")
 
 
 @app.post("/api/ai/line/chat")
@@ -1375,7 +1388,7 @@ async def line_chat_endpoint(req: LineChatRequest):
     history = [m for m in req.messages if m.role in ('user', 'assistant') and (m.content.strip() or req.images_base64)][-LINE_CHAT_HISTORY_LIMIT:]
     if not history or history[-1].role != 'user':
         raise HTTPException(status_code=400, detail="ข้อความสุดท้ายต้องเป็นของผู้ป่วย")
-    raw_q = history[-1].content.strip() or "ผู้ป่วยส่งรูปภาพนี้มาสอบถาม โปรดสังเกตเบื้องต้นอย่างระมัดระวังและซักถามอาการเพิ่มโดยห้ามวินิจฉัยโรค"
+    raw_q = history[-1].content.strip() or "ผู้ป่วยส่งรูปภาพนี้มาสอบถาม โปรดสังเกตเบื้องต้นอย่างระมัดระวังและซักถามอาการเพิ่มโดยห้ามฟันธงโรค"
     question = TextDeidentifier.sanitize(raw_q)["sanitized_text"][:2000]
 
     red_flag = red_flags.detect(raw_q, [m.content for m in history[:-1] if m.role == 'user'])
@@ -1413,14 +1426,17 @@ async def line_chat_endpoint(req: LineChatRequest):
         return {"answer": "", "kind": "unavailable", "is_summary": False, "sources": [], **meta}
 
     is_summary = LINE_INTAKE_COMPLETE_TOKEN in answer
-    clean_answer = answer.replace(LINE_INTAKE_COMPLETE_TOKEN, "").strip()
+    wants_care = is_summary or kanda.wants_care_offer(answer)
+    clean_answer = kanda.strip_care(answer.replace(LINE_INTAKE_COMPLETE_TOKEN, ""))
     patient_texts = [m.content for m in history if m.role == 'user']
     checked = line_chat_safety(clean_answer, patient_texts=patient_texts)
     if checked["blocked"]:
         is_summary = False
+    wants_care = (wants_care and checked["blocked"] != "dosage") or checked["blocked"] == "diagnosis"
     sources = _patient_friendly_sources(context)
     return {
-        "answer": _strip_leaked_tokens(checked["text"]),
+        "answer": _with_care_closing(_strip_leaked_tokens(checked["text"]), wants_care, req.display_name, True),
+        "care_options": wants_care,
         "kind": "summary" if is_summary else ("answer" if sources else "general"),
         "is_summary": is_summary,
         "blocked": checked["blocked"],

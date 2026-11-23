@@ -4,6 +4,7 @@ Provides Cryptographic Signature Verification, Rich Flex Message Builders,
 and Secure Message Delivery Pipeline.
 """
 
+from ai_service import kanda
 import hmac
 import re
 import hashlib
@@ -120,6 +121,11 @@ class LineFlexMessageBuilder:
     RED = "#B91C1C"
     BOT_OFF_POSTBACK = "action=bot_off"
     BOT_COMPLETE_POSTBACK = "action=bot_complete"
+    CARE_POSTBACKS = {"action=care_clinic": "clinic", "action=care_telemedicine": "telemedicine"}
+
+    @classmethod
+    def care_type(cls, postback_data: str) -> str:
+        return cls.CARE_POSTBACKS.get(postback_data or "", "")
 
     @staticmethod
     def button_message(label: str, text: str, style: str = "primary") -> Dict[str, Any]:
@@ -189,8 +195,8 @@ class LineFlexMessageBuilder:
     def default_quick_replies(cls) -> List[Dict[str, Any]]:
         """ปุ่มลัดสไตล์ Gemini ด้านล่างห้องแชท LINE"""
         return [
-            {"type": "action", "action": {"type": "message", "label": "อธิบายง่ายขึ้น", "text": "อธิบายให้เข้าใจง่ายกว่านี้หน่อยครับ"}},
-            {"type": "action", "action": {"type": "message", "label": "ซักประวัติเพิ่ม", "text": "ช่วยซักประวัติอาการต่อเลยครับ"}},
+            {"type": "action", "action": {"type": "message", "label": "อธิบายง่ายขึ้น", "text": "อธิบายให้เข้าใจง่ายกว่านี้หน่อย"}},
+            {"type": "action", "action": {"type": "message", "label": "ซักประวัติเพิ่ม", "text": "ช่วยซักประวัติอาการต่อเลย"}},
             {"type": "action", "action": {"type": "message", "label": "ดูใบนัดหมาย", "text": "นัดหมาย"}},
             {"type": "action", "action": {"type": "postback", "label": "ปิดบอท (คุยเจ้าหน้าที่)", "data": cls.BOT_OFF_POSTBACK, "displayText": "ปิดบอท"}},
         ]
@@ -198,11 +204,11 @@ class LineFlexMessageBuilder:
     @classmethod
     def build_bot_welcome_card(cls, patient_name: str, idle_text: str, off_word: str = "ปิดบอท") -> Dict[str, Any]:
         """การ์ดต้อนรับเมื่อเปิดบอทใน LINE โทน Gemini Clean พร้อม Quick Reply"""
-        greeting = f"สวัสดีครับคุณ{patient_name}"
+        greeting = f"สวัสดีค่ะคุณ{patient_name}"
         desc = (
-            f"ผมเป็นผู้ช่วย AI ของคลินิก TSPI เล่าอาการ ส่งรูปภาพ หรือสอบถามข้อมูลสุขภาพได้เลยครับ "
+            f"กานดาเป็นผู้ช่วย AI ของ TSPI เล่าอาการ ส่งรูปภาพ หรือสอบถามข้อมูลสุขภาพได้เลยค่ะ "
             f"ทีมแพทย์สามารถเปิดอ่านบทสนทนานี้ได้\n\n"
-            f"หากเงียบเกิน {idle_text} ระบบจะปิดบอทให้อัตโนมัติ หรือพิมพ์ \"{off_word}\" เพื่อคุยกับเจ้าหน้าที่ได้ตลอดครับ"
+            f"หากเงียบเกิน {idle_text} ระบบจะปิดบอทให้อัตโนมัติ หรือพิมพ์ \"{off_word}\" เพื่อคุยกับเจ้าหน้าที่ได้ตลอดค่ะ"
         )
         bubble = {
             "type": "bubble",
@@ -225,7 +231,7 @@ class LineFlexMessageBuilder:
                     },
                     {
                         "type": "text",
-                        "text": "TSPI AI · พร้อมดูแลคุณ",
+                        "text": "กานดา · พร้อมดูแลคุณ",
                         "weight": "bold",
                         "size": "sm",
                         "color": "#174EA6",
@@ -253,7 +259,7 @@ class LineFlexMessageBuilder:
         }
         return {
             "type": "flex",
-            "altText": f"{greeting} พร้อมคุยกับผู้ช่วย AI ของคลินิกแล้วครับ"[:400],
+            "altText": f"{greeting} พร้อมคุยกับผู้ช่วย AI ของคลินิกแล้วค่ะ"[:400],
             "contents": bubble,
             "quickReply": {"items": cls.default_quick_replies()},
         }
@@ -273,6 +279,9 @@ class LineFlexMessageBuilder:
         3. ให้ความรู้/คำแนะนำ -> แยกกรอบความรู้ทั่วไป + แสดงแหล่งอ้างอิงที่อ่านง่าย
         """
         raw = (answer or "").strip()
+        care_at = raw.find(kanda.CARE_MARKER)
+        care_text = raw[care_at:].strip() if care_at >= 0 else ""
+        raw = raw[:care_at].strip() if care_at >= 0 else raw
         heading = "ข้อมูลทั่วไปเพิ่มเติม"
         idx = raw.find(heading)
 
@@ -281,7 +290,7 @@ class LineFlexMessageBuilder:
             and kind != "summary"
             and idx < 0
             and len(raw) <= 240
-            and ("?" in raw or raw.rstrip().endswith(("ไหมครับ", "หรือยังครับ", "เท่าไรครับ", "เท่าไหร่ครับ", "เมื่อไรครับ", "อย่างไรครับ")))
+            and ("?" in raw or raw.rstrip().endswith(("ไหมคะ", "หรือยังคะ", "เท่าไรคะ", "เท่าไหร่คะ", "เมื่อไรคะ", "อย่างไรคะ")))
         )
 
         body_contents: List[Dict[str, Any]] = []
@@ -372,25 +381,35 @@ class LineFlexMessageBuilder:
 
         if is_summary or kind == "summary":
             header_bg, dot_bg, title_color = "#ECFDF3", "#16A34A", "#166534"
-            header_label = "TSPI AI · สรุปข้อมูลพร้อมส่งแพทย์"
+            header_label = "กานดา · สรุปข้อมูลพร้อมส่งแพทย์"
             footer_contents = [
                 cls.button_postback("ส่งให้ทีมแพทย์ตรวจ (จบรอบนี้)", cls.BOT_COMPLETE_POSTBACK, style="primary"),
             ]
             quick_items = [
-                {"type": "action", "action": {"type": "message", "label": "เล่าอาการเพิ่ม", "text": "ขอเล่าอาการเพิ่มเติมครับ"}},
+                {"type": "action", "action": {"type": "message", "label": "เล่าอาการเพิ่ม", "text": "ขอเล่าอาการเพิ่มเติม"}},
                 {"type": "action", "action": {"type": "message", "label": "ดูใบนัดหมาย", "text": "นัดหมาย"}},
                 {"type": "action", "action": {"type": "postback", "label": "ส่งแพทย์และจบรอบ", "data": cls.BOT_COMPLETE_POSTBACK, "displayText": "ส่งให้ทีมแพทย์ตรวจ"}},
             ]
         elif is_short_question:
             header_bg, dot_bg, title_color = "#F8FAFC", "#1A73E8", "#334155"
-            header_label = "TSPI AI · ซักประวัติเบื้องต้น"
+            header_label = "กานดา · ซักประวัติเบื้องต้น"
             footer_contents = []
             quick_items = cls.default_quick_replies()
         else:
             header_bg, dot_bg, title_color = "#F0F6FF", "#1A73E8", "#174EA6"
-            header_label = "TSPI AI · ข้อมูลคลินิก TSPI" if clean_sources else "TSPI AI · คำแนะนำสุขภาพ"
+            header_label = "กานดา · ข้อมูลคลินิก TSPI" if clean_sources else "กานดา · คำแนะนำสุขภาพ"
             footer_contents = []
             quick_items = cls.default_quick_replies()
+
+        if care_text:
+            body_contents.append({"type": "separator", "margin": "md", "color": "#EEF2F7"})
+            body_contents.append({"type": "text", "text": care_text, "size": "sm", "color": "#1F2937", "wrap": True,
+                                  "lineSpacing": "6px", "margin": "md"})
+            footer_contents = [
+                cls.button_postback("นัดพบแพทย์ที่คลินิก", "action=care_clinic", style="primary"),
+                cls.button_postback("ปรึกษาแพทย์ทางไกล", "action=care_telemedicine", style="secondary"),
+                *footer_contents,
+            ]
 
         bubble: Dict[str, Any] = {
             "type": "bubble",

@@ -59,6 +59,7 @@
                     </small>
                 </div>
                 {% if box.contents.red_flag %}<span class="badge bg-danger ms-1">อาการฉุกเฉิน</span>{% endif %}
+                {% if box.contents.care_request %}<span class="badge bg-primary ms-1">{{ box.contents.care_request.label }}</span>{% endif %}
             </div>
             <a href="{% url 'patients:patient_detail' box.patient.id %}" class="adm-icon-btn" title="เปิดแฟ้มคนไข้" aria-label="เปิดแฟ้มคนไข้"><i class="far fa-folder-open"></i></a>
         </header>

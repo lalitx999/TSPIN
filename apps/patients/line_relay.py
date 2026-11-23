@@ -43,8 +43,9 @@ def events_for_old_system(events: list) -> list:
         if is_bot_on_word(text):
             enabled.add(user_id)
         elif user_id not in enabled:
-            # บอทเราตอบเตือนฉุกเฉินแม้บอทปิด reply token ใช้ได้ครั้งเดียว จึงไม่ส่งข้อความนี้ต่อ
-            if not red_flags.detect(text):
+            # บอทเราตอบเตือนฉุกเฉินและคำขอพบแพทย์แม้บอทปิด reply token ใช้ได้ครั้งเดียว จึงไม่ส่งข้อความนี้ต่อ
+            if not red_flags.detect(text) and not LineFlexMessageBuilder.care_type(
+                    (event.get('postback') or {}).get('data', '')):
                 forwarded.append(event)
         elif (is_bot_off_word(text)
               or (event.get('postback') or {}).get('data') == LineFlexMessageBuilder.BOT_OFF_POSTBACK):

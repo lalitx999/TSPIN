@@ -275,7 +275,7 @@ class LineBotOptInTests(IntakeTestBase):
         message = reply.call_args.args[1][0]
         self.assertEqual(message['type'], 'flex')
         payload = json.dumps(message, ensure_ascii=False)
-        self.assertIn('สวัสดีครับคุณสมหญิง', payload)
+        self.assertIn('สวัสดีค่ะคุณสมหญิง', payload)
         self.assertIn('ปิดบอท', payload)
         self.assertIn('1 ชั่วโมง', payload)
         self.assertTrue(message.get('quickReply', {}).get('items'))
@@ -352,7 +352,7 @@ class LineRegisterFormTests(IntakeTestBase):
         self.assertEqual(push.call_args.args[0], self.USER_ID)
         message = push.call_args.args[1][0]
         self.assertEqual(message['type'], 'flex')
-        self.assertIn('สวัสดีครับคุณสมชาย', json.dumps(message, ensure_ascii=False))
+        self.assertIn('สวัสดีค่ะคุณสมชาย', json.dumps(message, ensure_ascii=False))
         self.assertContains(self.client.get(self.url), 'ลงทะเบียนเรียบร้อย')
 
     def test_consent_and_valid_phone_are_required(self):
@@ -365,7 +365,7 @@ class LineRegisterFormTests(IntakeTestBase):
     def test_existing_phone_gets_bot_now_but_never_the_old_record(self):
         existing = Patient.objects.create(hn='HN-INT-2', first_name='เดิม', last_name='คนไข้', phone='081-234-5678')
         _, push = self._submit()
-        self.assertIn('สวัสดีครับคุณสมชาย', json.dumps(push.call_args.args[1], ensure_ascii=False))
+        self.assertIn('สวัสดีค่ะคุณสมชาย', json.dumps(push.call_args.args[1], ensure_ascii=False))
         self.line_new.refresh_from_db()
         self.assertNotEqual(self.line_new.active_patient, existing)
         self.assertEqual(self.line_new.active_patient.extra_data['possible_duplicate_of_hn'], existing.hn)

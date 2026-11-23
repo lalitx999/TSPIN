@@ -138,6 +138,25 @@ def end_line_session(patient, reason: str) -> None:
             box.delete()
 
 
+CARE_TYPES = {
+    'clinic': 'นัดพบแพทย์ที่คลินิก',
+    'telemedicine': 'ปรึกษาแพทย์ทางไกล',
+}
+
+
+def mark_care_request(box: Box, care_type: str) -> bool:
+    """บันทึกคำขอพบแพทย์ลงกล่อง คืน False ถ้ารับเรื่องแบบเดียวกันไว้แล้ว เพื่อไม่แจ้งทีมซ้ำ"""
+    contents = dict(box.contents or {})
+    if (contents.get('care_request') or {}).get('type') == care_type:
+        return False
+    contents['care_request'] = {'type': care_type, 'label': CARE_TYPES[care_type], 'at': timezone.now().isoformat()}
+    contents['has_symptoms'] = True
+    box.contents = contents
+    box.last_activity_at = timezone.now()
+    box.save(update_fields=['contents', 'last_activity_at', 'signature'])
+    return True
+
+
 def needs_doctor_q() -> Q:
     """รอบที่หมอควรอ่าน: มีเรื่องอาการหรือฉุกเฉิน (รอบ LINE ที่คุยทั่วไปแยกไว้อีกแท็บ) ช่องทางอื่นนับทุกรอบ"""
     return Q(contents__has_symptoms=True) | Q(contents__red_flag=True) | ~Q(source=Box.Source.LINE)

@@ -278,7 +278,8 @@ def assistant_send_api(request: HttpRequest, thread_id: int) -> JsonResponse:
         data = {}
     if allowed and not red_flag:
         patient_ctx = services_intake.build_anonymous_patient_context(current_patient)
-        payload = {'messages': history}
+        payload = {'messages': history, 'display_name': getattr(current_patient, 'first_name', '') or '',
+                   'care_can_request': bool(current_patient)}
         if patient_ctx:
             payload['patient_context'] = patient_ctx
         if images_b64:
@@ -355,20 +356,7 @@ def assistant_media_view(request: HttpRequest, message_id: int, media_id: str) -
     return response
 
 
-@login_required
-@require_POST
-def assistant_submit_api(request: HttpRequest, thread_id: int) -> JsonResponse:
-    """ส่งบทสนทนาให้คลินิก: สร้างกล่องรอบซักประวัติ (ช่องทางเว็บ) ให้บุคลากรเปิดดู สรุป SOAP และบันทึกเข้าเวชระเบียน"""
-    thread = _my_thread(request, thread_id)
-    if thread.submitted_box_id:
-        return JsonResponse({'error': 'แชทนี้ส่งให้คลินิกแล้ว'}, status=409)
-    patient = get_current_patient(request.user)
-    if not patient:
-        return JsonResponse({'error': 'บัญชีนี้ยังไม่ได้เชื่อมกับเวชระเบียนของคลินิก กรุณาติดต่อเจ้าหน้าที่'}, status=400)
-    messages = list(thread.messages.all())
-    if not any(m.role == 'user' for m in messages):
-        return JsonResponse({'error': 'ยังไม่มีข้อความในแชทนี้'}, status=400)
-
+def _thread_to_box(thread: AssistantThread, patient, messages: list) -> Box:
     box = Box.objects.create(
         patient=patient, source=Box.Source.WEB, status=Box.Status.DRAFT,
         contents={'messages': [], 'soap': {}, 'soap_source': 'none', 'origin': 'patient_assistant',
@@ -389,9 +377,58 @@ def assistant_submit_api(request: HttpRequest, thread_id: int) -> JsonResponse:
                     sender=sender,
                 )
     services_intake.close_session(box, reason='patient_submitted')
-
     thread.submitted_box = box
     thread.save(update_fields=['submitted_box', 'updated_at'])
+    return box
+
+
+@login_required
+@require_POST
+def assistant_care_api(request: HttpRequest, thread_id: int) -> JsonResponse:
+    """คนไข้เลือกนัดคลินิกหรือเทเลเมดิซีน: ส่งแชทนี้เข้าคิวทีมแพทย์พร้อมประเภทคำขอ"""
+    thread = _my_thread(request, thread_id)
+    care_type = str(_body(request).get('type') or '')
+    if care_type not in services_intake.CARE_TYPES:
+        return JsonResponse({'error': 'ประเภทคำขอไม่ถูกต้อง'}, status=400)
+    patient = get_current_patient(request.user)
+    if not patient:
+        return JsonResponse({'error': 'บัญชีนี้ยังไม่ได้เชื่อมกับเวชระเบียนของคลินิก กรุณาติดต่อเจ้าหน้าที่'}, status=400)
+    messages = list(thread.messages.all())
+    if not any(m.role == 'user' for m in messages):
+        return JsonResponse({'error': 'ยังไม่มีข้อความในแชทนี้'}, status=400)
+
+    box = thread.submitted_box
+    if box is None:
+        box = _thread_to_box(thread, patient, messages)
+    elif box.status == Box.Status.REVIEWED:
+        # กล่องที่บันทึกเข้าเวชระเบียนแล้วห้ามแก้ จึงเปิดรอบใหม่ให้คำขอนี้ขึ้นคิว
+        box = services_intake.open_session(patient, Box.Source.WEB)
+        services_intake.append_message(box, 'text', text=f'ผู้ป่วยขอ{services_intake.CARE_TYPES[care_type]}')
+        services_intake.close_session(box, reason='care_requested')
+    created = services_intake.mark_care_request(box, care_type)
+    if created:
+        line_alerts.notify_care_request(request, box)
+        AuditLog.objects.create(user=request.user, action='CARE_REQUESTED', model='Box', object_id=str(box.id),
+                                changes={'thread_id': thread.pk, 'type': care_type})
+    return JsonResponse({'thread': _thread_json(thread), 'created': created,
+                         'label': services_intake.CARE_TYPES[care_type]})
+
+
+@login_required
+@require_POST
+def assistant_submit_api(request: HttpRequest, thread_id: int) -> JsonResponse:
+    """ส่งบทสนทนาให้คลินิก: สร้างกล่องรอบซักประวัติ (ช่องทางเว็บ) ให้บุคลากรเปิดดู สรุป SOAP และบันทึกเข้าเวชระเบียน"""
+    thread = _my_thread(request, thread_id)
+    if thread.submitted_box_id:
+        return JsonResponse({'error': 'แชทนี้ส่งให้คลินิกแล้ว'}, status=409)
+    patient = get_current_patient(request.user)
+    if not patient:
+        return JsonResponse({'error': 'บัญชีนี้ยังไม่ได้เชื่อมกับเวชระเบียนของคลินิก กรุณาติดต่อเจ้าหน้าที่'}, status=400)
+    messages = list(thread.messages.all())
+    if not any(m.role == 'user' for m in messages):
+        return JsonResponse({'error': 'ยังไม่มีข้อความในแชทนี้'}, status=400)
+
+    box = _thread_to_box(thread, patient, messages)
     AuditLog.objects.create(user=request.user, action='ASSISTANT_THREAD_SUBMITTED', model='Box', object_id=str(box.id),
                             changes={'thread_id': thread.pk, 'patient_hn': patient.hn, 'messages': len(messages)})
     return JsonResponse({'thread': _thread_json(thread)})

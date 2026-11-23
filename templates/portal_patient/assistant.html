@@ -25,7 +25,7 @@
     <aside class="ai-side" aria-label="{% translate "เมนูผู้ช่วย AI ของคนไข้" %}">
         <a href="{% url 'portal_patient:dashboard' %}" class="ai-brand">
             <span class="ai-spark"><i class="fas fa-star"></i></span>
-            <span>TSPI <span class="text-primary">Health AI</span></span>
+            <span>กานดา <span class="text-primary">AI</span></span>
         </a>
 
         <div class="ai-nav-group">
@@ -107,7 +107,7 @@
                     <i class="fas fa-bars"></i>
                 </button>
                 <button type="button" class="ai-model-btn text-truncate" @click="startFresh()">
-                    <span>TSPI AI</span>
+                    <span>กานดา</span>
                     <span class="sub d-none d-sm-inline" x-text="current ? '· ' + current.title : '{% filter escapejs %}{% translate "· ผู้ช่วยสุขภาพ" %}{% endfilter %}'"></span>
                 </button>
             </div>
@@ -210,6 +210,14 @@
                                     </template>
                                 </div>
 
+                                <div class="ai-care-box" x-show="parts(m).care">
+                                    <template x-for="(b, bi) in blocks(parts(m).care)" :key="bi"><p x-text="b.items[0].map(s => s.t).join('')"></p></template>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <button type="button" class="btn btn-sm btn-primary rounded-pill" :disabled="careBusy" @click="requestCare('clinic')"><i class="fas fa-hospital me-1"></i>{% translate "นัดพบแพทย์ที่คลินิก" %}</button>
+                                        <button type="button" class="btn btn-sm btn-outline-primary rounded-pill" :disabled="careBusy" @click="requestCare('telemedicine')"><i class="fas fa-video me-1"></i>{% translate "ปรึกษาแพทย์ทางไกล" %}</button>
+                                    </div>
+                                </div>
+
                                 <div class="ai-sources" x-show="m.sources && m.sources.length">
                                     <button type="button" class="ai-sources-btn" @click="m.open = !m.open" :aria-expanded="!!m.open">
                                         <i class="fas fa-book-medical"></i>
@@ -304,7 +312,7 @@
 
                         <label for="pt-q-input" class="visually-hidden">{% translate "พิมพ์ข้อความถึงผู้ช่วย" %}</label>
                         <textarea id="pt-q-input" x-ref="input" class="ai-pill-textarea" rows="1" maxlength="1500"
-                                  :placeholder="selectedMode === 'symptom' ? '{% filter escapejs %}{% translate "เล่าอาการที่เป็นอยู่ได้เลย..." %}{% endfilter %}' : '{% filter escapejs %}{% translate "ขอความช่วยเหลือจาก TSPI AI..." %}{% endfilter %}'"
+                                  :placeholder="selectedMode === 'symptom' ? '{% filter escapejs %}{% translate "เล่าอาการที่เป็นอยู่ได้เลย..." %}{% endfilter %}' : '{% filter escapejs %}{% translate "ขอความช่วยเหลือจากกานดา..." %}{% endfilter %}'"
                                   x-model="draft"
                                   @input="autoGrow($el)"
                                   @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); send(); }"
@@ -366,6 +374,7 @@ function assistantApp() {
         messages: [],
         draft: '',
         sending: false,
+        careBusy: false,
         error: '',
         searchQuery: '',
         sideCollapsed: false,
@@ -673,6 +682,26 @@ function assistantApp() {
                 this.current = null;
                 this.messages = [];
             }
+        },
+        async requestCare(type) {
+            if (!this.current || this.careBusy) return;
+            this.careBusy = true;
+            this.error = '';
+            try {
+                const { ok, d } = await postJson(base + this.current.id + '/care/', { type });
+                if (ok) {
+                    this.current = d.thread;
+                    this.threads = this.threads.map(t => t.id === d.thread.id ? d.thread : t);
+                    Swal.fire({ icon: 'success', title: '{% filter escapejs %}{% translate "กานดารับเรื่องแล้วค่ะ" %}{% endfilter %}',
+                                text: '{% filter escapejs %}{% translate "ทีมแพทย์จะติดต่อกลับโดยเร็วที่สุด หากอาการแย่ลงกรุณาโทร 1669 ทันที" %}{% endfilter %}',
+                                confirmButtonColor: '#1A73E8' });
+                } else {
+                    this.error = d.error || '{% filter escapejs %}{% translate "ส่งไม่สำเร็จ" %}{% endfilter %}';
+                }
+            } catch (e) {
+                this.error = '{% filter escapejs %}{% translate "ส่งไม่สำเร็จ" %}{% endfilter %}';
+            }
+            this.careBusy = false;
         },
         async submit() {
             if (!this.current) return;

@@ -56,6 +56,9 @@
                             {% elif box.contents.has_symptoms %}
                             <span class="badge bg-warning-subtle text-warning-emphasis mt-1">มีอาการ</span>
                             {% endif %}
+                            {% if box.contents.care_request %}
+                            <span class="badge bg-primary mt-1"><i class="fas fa-user-md me-1"></i>{{ box.contents.care_request.label }}</span>
+                            {% endif %}
                         </td>
                         <td>
                             {% if box.source == 'LINE' %}<span class="adm-status">LINE</span>{% elif box.source == 'CLINIC' %}<span class="adm-status is-warn">คลินิก</span>{% else %}<span class="adm-status is-off">เว็บ</span>{% endif %}

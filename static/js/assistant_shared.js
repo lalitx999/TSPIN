@@ -3,17 +3,22 @@
    ========================================================================== */
 window.TspiAssistantUtils = (function () {
     const GENERAL_HEADING = 'ข้อมูลทั่วไปเพิ่มเติม';
+    const CARE_MARKER = 'ท่านสามารถเข้ามาพบแพทย์ที่';
 
     function parseParts(m) {
-        const text = (m && m.content ? String(m.content) : '').replace(/\*\*/g, '').trim();
+        const full = (m && m.content ? String(m.content) : '').replace(/\*\*/g, '').trim();
+        const careAt = full.indexOf(CARE_MARKER);
+        const care = careAt >= 0 ? full.slice(careAt).trim() : '';
+        const text = careAt >= 0 ? full.slice(0, careAt).trim() : full;
         if (m && m.kind === 'general') {
-            return { clinic: '', general: text.replace(/ข้อมูลทั่วไปเพิ่มเติม[^:\n]*:\s*/, '').trim() };
+            return { clinic: '', general: text.replace(/ข้อมูลทั่วไปเพิ่มเติม[^:\n]*:\s*/, '').trim(), care };
         }
         const at = text.indexOf(GENERAL_HEADING);
-        if (at < 0) return { clinic: text, general: '' };
+        if (at < 0) return { clinic: text, general: '', care };
         return {
             clinic: text.slice(0, at).trim(),
             general: text.slice(at).replace(/^[^:\n]*:?\s*/, '').trim(),
+            care,
         };
     }
 

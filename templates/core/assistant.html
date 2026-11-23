@@ -26,7 +26,7 @@
     <aside class="ai-side" aria-label="{% translate "แถบนำทางผู้ช่วย AI" %}">
         <a href="{% url 'core:home' %}" class="ai-brand">
             <span class="ai-spark"><i class="fas fa-star"></i></span>
-            <span>TSPI <span class="text-primary">AI</span></span>
+            <span>กานดา <span class="text-primary">AI</span></span>
         </a>
 
         <div class="ai-nav-group">
@@ -100,7 +100,7 @@
                     <i class="fas fa-bars"></i>
                 </button>
                 <button type="button" class="ai-model-btn" @click="newThread()">
-                    <span>TSPI</span>
+                    <span>กานดา</span>
                     <span class="sub" x-text="'{% filter escapejs %}{% translate "ฟรี " %}{% endfilter %}' + remaining + '/' + limit"></span>
                 </button>
             </div>
@@ -126,7 +126,7 @@
         <section class="ai-welcome-stage" x-show="messages.length === 0">
             <div class="ai-welcome-inner">
                 <span class="ai-spark ai-spark-lg"><i class="fas fa-star"></i></span>
-                <h1 class="ai-greeting">{% translate "วันนี้ให้ TSPI AI ช่วยเรื่องอะไรดีคะ" %}</h1>
+                <h1 class="ai-greeting">{% translate "วันนี้ให้กานดาช่วยเรื่องอะไรดีคะ" %}</h1>
                 <p class="ai-subgreeting">{% translate "ถามข้อมูลสุขภาพ 39 แกน หรืออาการเบื้องต้นได้เลย (ทดลองฟรี 5 ครั้ง ไม่เก็บข้อมูล)" %}</p>
 
                 <div class="ai-suggest-chips" x-show="!isLimited()">
@@ -177,6 +177,14 @@
                                             <ul x-show="b.type === 'ul'"><template x-for="(li, lii) in b.items" :key="lii"><li x-text="li.map(s => s.t).join('')"></li></template></ul>
                                         </div>
                                     </template>
+                                </div>
+
+                                <div class="ai-care-box" x-show="parts(m).care">
+                                    <template x-for="(b, bi) in blocks(parts(m).care)" :key="bi"><p x-text="b.items[0].map(s => s.t).join('')"></p></template>
+                                    <div class="d-flex flex-wrap gap-2">
+                                        <a href="{{ LINE_PROFILE_URL }}" target="_blank" rel="noopener" class="btn btn-sm btn-success rounded-pill"><i class="fab fa-line me-1"></i>{% translate "ทักเจ้าหน้าที่ทาง LINE" %}</a>
+                                        <a href="{% url 'portal_patient:onboarding' %}" class="btn btn-sm btn-outline-secondary rounded-pill">{% translate "ลงทะเบียนผู้ป่วย" %}</a>
+                                    </div>
                                 </div>
 
                                 <div class="ai-sources" x-show="m.sources && m.sources.length">
@@ -245,7 +253,7 @@
                             </a>
                             <label for="guest-q" class="visually-hidden">{% translate "คำถามถึงผู้ช่วย" %}</label>
                             <textarea id="guest-q" x-ref="input" class="ai-pill-textarea" rows="1" maxlength="1500"
-                                      :placeholder="selectedMode === 'symptom' ? '{% filter escapejs %}{% translate "เล่าอาการที่เป็นอยู่ได้เลย..." %}{% endfilter %}' : '{% filter escapejs %}{% translate "ถาม TSPI AI..." %}{% endfilter %}'"
+                                      :placeholder="selectedMode === 'symptom' ? '{% filter escapejs %}{% translate "เล่าอาการที่เป็นอยู่ได้เลย..." %}{% endfilter %}' : '{% filter escapejs %}{% translate "ถามกานดา..." %}{% endfilter %}'"
                                       x-model="draft"
                                       @input="autoGrow($el)"
                                       @keydown.enter="if (!$event.shiftKey && !$event.isComposing) { $event.preventDefault(); send(); }"

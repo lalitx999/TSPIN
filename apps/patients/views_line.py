@@ -35,10 +35,10 @@ MEDIA_KINDS = {'image': 'image', 'audio': 'audio', 'video': 'video', 'file': 'fi
 APPOINTMENT_WORDS = ('นัดหมาย', 'ใบนัด', 'ตารางนัด', 'appointment')
 REPORT_WORDS = ('ผลตรวจ', 'ผลแล็บ', 'รายงานผล', 'report')
 MEDIA_REPLIES = {
-    'image': 'ได้รับรูปแล้วครับ เก็บไว้ให้ทีมแพทย์ดูแล้ว ผู้ช่วยยังดูรูปไม่ได้ ช่วยพิมพ์เล่าสั้น ๆ ว่าเป็นรูปอะไรได้ไหมครับ',
-    'audio': 'ได้รับข้อความเสียงแล้วครับ เก็บไว้ให้ทีมแพทย์ฟังแล้ว ผู้ช่วยยังฟังเสียงไม่ได้ รบกวนพิมพ์เล่าสั้น ๆ ได้ไหมครับ',
-    'video': 'ได้รับวิดีโอแล้วครับ เก็บไว้ให้ทีมแพทย์ดูแล้ว ช่วยพิมพ์เล่าสั้น ๆ ว่าเป็นอะไรได้ไหมครับ',
-    'file': 'ได้รับไฟล์แล้วครับ เก็บไว้ให้ทีมแพทย์ดูแล้ว ช่วยพิมพ์เล่าสั้น ๆ ว่าเป็นไฟล์อะไรได้ไหมครับ',
+    'image': 'ได้รับรูปแล้วค่ะ เก็บไว้ให้ทีมแพทย์ดูแล้ว ผู้ช่วยยังดูรูปไม่ได้ ช่วยพิมพ์เล่าสั้น ๆ ว่าเป็นรูปอะไรได้ไหมคะ',
+    'audio': 'ได้รับข้อความเสียงแล้วค่ะ เก็บไว้ให้ทีมแพทย์ฟังแล้ว ผู้ช่วยยังฟังเสียงไม่ได้ รบกวนพิมพ์เล่าสั้น ๆ ได้ไหมคะ',
+    'video': 'ได้รับวิดีโอแล้วค่ะ เก็บไว้ให้ทีมแพทย์ดูแล้ว ช่วยพิมพ์เล่าสั้น ๆ ว่าเป็นอะไรได้ไหมคะ',
+    'file': 'ได้รับไฟล์แล้วค่ะ เก็บไว้ให้ทีมแพทย์ดูแล้ว ช่วยพิมพ์เล่าสั้น ๆ ว่าเป็นไฟล์อะไรได้ไหมคะ',
 }
 
 
@@ -59,16 +59,16 @@ def _binding_card(request: HttpRequest, line_user_id: str) -> dict:
     binding_url = request.build_absolute_uri(
         f"{reverse('root_line_register')}?t={make_line_register_token(line_user_id)}")
     return LineFlexMessageBuilder.build_bot_card(
-        'ลงทะเบียนก่อนนะครับ', 'กรอกชื่อและเบอร์โทรครั้งเดียว แล้วคุยกับผู้ช่วย AI ของคลินิกได้เลย',
+        'ลงทะเบียนก่อนนะคะ', 'กรอกชื่อและเบอร์โทรครั้งเดียว แล้วคุยกับผู้ช่วย AI ของคลินิกได้เลย',
         buttons=[LineFlexMessageBuilder.button_uri('ลงทะเบียน', binding_url)])
 
 
 def welcome_text(patient) -> str:
     minutes = settings.LINE_BOT_IDLE_MINUTES
     idle = f'{minutes // 60} ชั่วโมง' if minutes % 60 == 0 else f'{minutes} นาที'
-    return (f'สวัสดีครับคุณ{patient.first_name} ผมเป็นผู้ช่วย AI ของคลินิก เล่าอาการหรือถามเรื่องสุขภาพได้เลยครับ '
+    return (f'สวัสดีค่ะคุณ{patient.first_name} กานดาเป็นผู้ช่วย AI ของ TSPI เล่าอาการหรือถามเรื่องสุขภาพได้เลยค่ะ '
             f'ทีมแพทย์ของคลินิกอ่านบทสนทนานี้ได้\n\n'
-            f'ถ้าเงียบไป {idle} ผมจะหยุดตอบเอง อยากคุยใหม่พิมพ์ "{BOT_ON_WORD}" '
+            f'ถ้าเงียบไป {idle} กานดาจะหยุดตอบเอง อยากคุยใหม่พิมพ์ "{BOT_ON_WORD}" '
             f'อยากคุยกับเจ้าหน้าที่พิมพ์ "{BOT_OFF_WORD}"')
 
 
@@ -110,7 +110,7 @@ def _turn_bot_off(request: HttpRequest, line_user: LineUser, patient, reply_toke
     """ปิดบอท: จบรอบแชทให้หมอเห็นเลย ไม่ให้ข้อมูลค้างในร่าง"""
     services_intake.end_line_session(patient, reason='bot_disabled')
     _set_bot_enabled(request, line_user, False, patient, reason='user')
-    _reply(reply_token, text_message(f'ปิดบอทแล้วครับ พิมพ์ข้อความทิ้งไว้ได้ เจ้าหน้าที่จะตอบกลับทางแชทนี้\n'
+    _reply(reply_token, text_message(f'ปิดบอทแล้วค่ะ พิมพ์ข้อความทิ้งไว้ได้ เจ้าหน้าที่จะตอบกลับทางแชทนี้\n'
                                      f'อยากคุยกับผู้ช่วย AI อีกครั้ง พิมพ์ "{BOT_ON_WORD}"'))
 
 
@@ -119,8 +119,8 @@ def _turn_bot_complete(request: HttpRequest, line_user: LineUser, patient, reply
     services_intake.end_line_session(patient, reason='patient_completed')
     _set_bot_enabled(request, line_user, False, patient, reason='completed')
     _reply(reply_token, text_message(
-        'ส่งสรุปอาการให้ทีมแพทย์เรียบร้อยแล้วครับ ทีมแพทย์สามารถเปิดดูข้อมูลจากเวชระเบียนได้ทันที\n\n'
-        f'หากต้องการสอบถามเพิ่มเติมหรือเล่าอาการใหม่ พิมพ์ "{BOT_ON_WORD}" ได้ทุกเมื่อครับ'
+        'ส่งสรุปอาการให้ทีมแพทย์เรียบร้อยแล้วค่ะ ทีมแพทย์สามารถเปิดดูข้อมูลจากเวชระเบียนได้ทันที\n\n'
+        f'หากต้องการสอบถามเพิ่มเติมหรือเล่าอาการใหม่ พิมพ์ "{BOT_ON_WORD}" ได้ทุกเมื่อค่ะ'
     ))
 
 
@@ -241,6 +241,12 @@ def _dispatch_line_event(request: HttpRequest, event: dict):
     msg_type = message_obj.get('type')
     raw_text = (message_obj.get('text') or '').strip() if msg_type == 'text' else ''
 
+    # คำขอพบแพทย์ต้องถึงทีมเสมอ แม้กดจากการ์ดเก่าหลังบอทปิดไปแล้ว
+    care_type = LineFlexMessageBuilder.care_type((event.get('postback') or {}).get('data', ''))
+    if care_type:
+        _handle_care_request(request, patient, line_user_id, care_type, reply_token)
+        return
+
     if is_bot_on_word(raw_text):
         _turn_bot_on(request, line_user, patient, reply_token)
         return
@@ -314,6 +320,27 @@ def _handle_line_text(request: HttpRequest, patient: Patient, line_user_id: str,
     line_ai.answer_question(line_user_id, patient, raw_text, reply_token, box_id=box.id)
 
 
+def _handle_care_request(request: HttpRequest, patient, line_user_id: str, care_type: str, reply_token: str) -> None:
+    """ส่งคำขอนัดคลินิกหรือเทเลเมดิซีนเข้าคิวทีมแพทย์พร้อมบทสนทนารอบล่าสุด"""
+    if not patient:
+        _reply(reply_token, _binding_card(request, line_user_id))
+        return
+    box = (Box.objects.filter(patient=patient, source=Box.Source.LINE).exclude(status=Box.Status.REVIEWED)
+           .order_by('-last_activity_at', '-created_at').first())
+    if box is None:
+        box = services_intake.open_session(patient, Box.Source.LINE)
+    label = services_intake.CARE_TYPES[care_type]
+    created = services_intake.mark_care_request(box, care_type)
+    if created:
+        services_intake.append_message(box, 'text', text=f'ผู้ป่วยขอ{label}', has_symptoms=True)
+        services_intake.close_session(box, reason='care_requested')
+        line_alerts.notify_care_request(request, box)
+    _reply(reply_token, text_message(
+        f'กานดารับเรื่อง{label}แล้วค่ะ ทีมแพทย์จะติดต่อกลับโดยเร็วที่สุด\n\n'
+        'หากอาการแย่ลงหรือมีอาการฉุกเฉิน กรุณาโทร 1669 ทันทีนะคะ'
+    ))
+
+
 def _recent_patient_texts(patient: Patient) -> list:
     """ข้อความก่อนหน้าในรอบแชทที่ยังเปิดอยู่ ใช้จับอาการที่คนไข้ทยอยเล่าทีละข้อความ"""
     box = Box.objects.filter(patient=patient, source=Box.Source.LINE, status=Box.Status.DRAFT).order_by('-created_at').first()
@@ -371,7 +398,7 @@ def _handle_line_media(request: HttpRequest, patient: Patient, line_user_id: str
     services_intake.append_message(box, kind, media=media, external_id=message_id)
 
     if media is None:
-        _reply(reply_token, text_message('ขออภัยครับ ดึงไฟล์นี้ไม่สำเร็จ รบกวนส่งใหม่อีกครั้ง'))
+        _reply(reply_token, text_message('ขออภัยค่ะ ดึงไฟล์นี้ไม่สำเร็จ รบกวนส่งใหม่อีกครั้ง'))
     elif kind == 'audio' and settings.LINE_VOICE_TRANSCRIBE_ENABLED:
         line_ai.answer_voice(line_user_id, patient, content[0], content[1], reply_token, box.id, message_id)
     elif kind == 'image' and last_patient_msg.get('kind') != kind:
@@ -396,7 +423,7 @@ def _send_appointment_reply(request: HttpRequest, patient: Patient, line_user_id
             f'วันที่ {appt.appointment_date:%d/%m/%Y} เวลา {appt.appointment_time:%H:%M} น.\n'
             f'แพทย์: {doc_name}'))
     else:
-        _reply(reply_token, text_message(f'ตอนนี้คุณ{patient.first_name}ยังไม่มีนัดหมายที่เปิดอยู่ครับ '
+        _reply(reply_token, text_message(f'ตอนนี้คุณ{patient.first_name}ยังไม่มีนัดหมายที่เปิดอยู่ค่ะ '
                                          f'อยากนัดพบแพทย์ พิมพ์ "{BOT_OFF_WORD}" แล้วฝากข้อความถึงเจ้าหน้าที่ได้เลย'))
 
 
@@ -413,10 +440,10 @@ def _send_latest_report_reply(request: HttpRequest, patient: Patient, line_user_
 
     if report:
         portal_url = request.build_absolute_uri(reverse('portal_patient:portal_report_detail', kwargs={'pk': report.pk}))
-        _reply(reply_token, text_message(f'รายงานผลตรวจล่าสุดของคุณ{patient.first_name} แพทย์อนุมัติแล้วครับ '
+        _reply(reply_token, text_message(f'รายงานผลตรวจล่าสุดของคุณ{patient.first_name} แพทย์อนุมัติแล้วค่ะ '
                                          f'เปิดดูได้ที่\n{portal_url}'))
     else:
-        _reply(reply_token, text_message(f'ตอนนี้ยังไม่มีผลตรวจที่แพทย์อนุมัติให้ดูครับ '
+        _reply(reply_token, text_message(f'ตอนนี้ยังไม่มีผลตรวจที่แพทย์อนุมัติให้ดูค่ะ '
                                          f'ถ้าสงสัยเรื่องผลตรวจ สอบถามแพทย์ผู้ดูแลได้'))
 
 

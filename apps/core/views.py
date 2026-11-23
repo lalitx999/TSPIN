@@ -7,6 +7,7 @@ from django.utils.safestring import mark_safe
 import markdown
 import nh3
 
+from ai_service import red_flags
 from core.models import MedicalArticle
 
 # เนื้อหาหน้าแรก (ข้อความคงที่ แก้ที่นี่ที่เดียว)
@@ -264,6 +265,18 @@ def guest_assistant_api(request):
     total_key = f"guest_asst_total_{today}"
     used_ip = int(cache.get(ip_key, 0) or 0)
     used_total = int(cache.get(total_key, 0) or 0)
+
+    # ฉุกเฉินตอบที่นี่เลย จึงไม่ขึ้นกับโควตา งบ AI หรือ AI service และไม่นับเป็นสิทธิ์ที่ใช้ไป
+    red_flag = red_flags.detect(history[-1]['content'], [m['content'] for m in history[:-1] if m['role'] == 'user'])
+    if red_flag:
+        return JsonResponse({
+            'answer': red_flags.message(red_flag),
+            'kind': 'emergency',
+            'sources': [],
+            'remaining': max(0, GUEST_DAILY_LIMIT_PER_IP - used_ip),
+            'limit': GUEST_DAILY_LIMIT_PER_IP,
+        })
+
     if used_ip >= GUEST_DAILY_LIMIT_PER_IP or used_total >= GUEST_DAILY_LIMIT_TOTAL:
         return JsonResponse({
             'error': 'ครบสิทธิ์ทดลองคุยฟรี 5 ครั้งแล้ว กรุณาเข้าสู่ระบบหรือลงทะเบียนผู้ป่วย เพื่อคุยต่อไม่จำกัดและส่งรูป/เสียงได้',

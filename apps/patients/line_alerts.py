@@ -52,8 +52,8 @@ def _emergency_recipients() -> list:
 def _send_emergency_email(recipients: list, url: str) -> None:
     try:
         send_mail(
-            subject='[TSPI] มีเคสฉุกเฉินใหม่จาก LINE',
-            message=f"มีคนไข้ส่งข้อความที่อาจเป็นภาวะฉุกเฉินทาง LINE กรุณาตรวจทันที\n{url}",
+            subject='[TSPI] มีเคสฉุกเฉินใหม่',
+            message=f"มีคนไข้ส่งข้อความที่อาจเป็นภาวะฉุกเฉิน กรุณาตรวจทันที\n{url}",
             from_email=None,
             recipient_list=recipients,
         )

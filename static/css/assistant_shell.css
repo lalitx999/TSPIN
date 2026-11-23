@@ -802,3 +802,5 @@
         max-width: 90%;
     }
 }
+
+.ai-emergency-text { display: block; white-space: pre-line; }

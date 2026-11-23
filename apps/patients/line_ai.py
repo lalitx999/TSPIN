@@ -17,6 +17,7 @@ from django.core.cache import cache
 from django.db import connections
 from django.utils import timezone
 
+from ai_service import red_flags
 from clinical import services_intake
 from clinical.models import Box
 from intelligence import ai_budget
@@ -37,9 +38,11 @@ EMERGENCY_TEXT = (
 )
 
 
-def emergency_card(closable: bool = True) -> dict:
+def emergency_card(closable: bool = True, hit=None, text: str = '') -> dict:
     """การ์ดเดียวที่ยังใช้ในแชท นอกจากลิงก์ลงทะเบียน: ต้องเด่นและมีปุ่มโทรทันที"""
-    return LineFlexMessageBuilder.build_bot_card('อาจเป็นภาวะฉุกเฉิน', EMERGENCY_TEXT, danger=True, closable=closable,
+    title = hit.rule.title if hit else 'อาจเป็นภาวะฉุกเฉิน'
+    body = red_flags.message(hit, staff_alerted=True) if hit else (text or EMERGENCY_TEXT)
+    return LineFlexMessageBuilder.build_bot_card(title, body, danger=True, closable=closable,
                                                  buttons=[LineFlexMessageBuilder.button_uri('โทร 1669', 'tel:1669', style='secondary')])
 
 
@@ -224,7 +227,7 @@ def _ask_ai(line_user: LineUser, patient, text: str, box_id=None, images_b64=Non
             red_flag=is_emergency, has_symptoms=is_summary,
         )
     if is_emergency:
-        return emergency_card()
+        return emergency_card(text=answer)
     return LineFlexMessageBuilder.build_assistant_reply(
         answer,
         kind=data.get('kind', 'answer'),

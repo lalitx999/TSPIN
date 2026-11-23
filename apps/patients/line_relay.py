@@ -15,7 +15,7 @@ from django.conf import settings
 
 from patients.line_service import LineFlexMessageBuilder, is_bot_off_word, is_bot_on_word
 from patients.models_line import LineUser, bot_idle_cutoff
-from patients.views_line_internal import detect_clinical_intent
+from ai_service import red_flags
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ def events_for_old_system(events: list) -> list:
             enabled.add(user_id)
         elif user_id not in enabled:
             # บอทเราตอบเตือนฉุกเฉินแม้บอทปิด reply token ใช้ได้ครั้งเดียว จึงไม่ส่งข้อความนี้ต่อ
-            if not detect_clinical_intent(text)[1]:
+            if not red_flags.detect(text):
                 forwarded.append(event)
         elif (is_bot_off_word(text)
               or (event.get('postback') or {}).get('data') == LineFlexMessageBuilder.BOT_OFF_POSTBACK):

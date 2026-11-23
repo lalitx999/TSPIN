@@ -29,6 +29,7 @@ from patients.models import (
     ClinicalReviewItem,
 )
 from accounts.models import AuditLog
+from ai_service import red_flags
 
 logger = logging.getLogger('tspi.security')
 
@@ -87,6 +88,10 @@ def detect_clinical_intent(text: str) -> Tuple[bool, bool, List[str]]:
         if kw in cleaned_text:
             if not _is_negated(cleaned_text, kw):
                 matched_urgent.append(kw)
+
+    red_flag = red_flags.detect(text)
+    if red_flag:
+        matched_urgent.extend(red_flag.terms)
 
     # 2. ตรวจสอบ CLINICAL_KEYWORDS
     for kw in CLINICAL_KEYWORDS:

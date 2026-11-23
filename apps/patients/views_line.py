@@ -18,6 +18,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import AuditLog
+from ai_service import red_flags
 from patients.models import Patient, PatientLinkingToken, Appointment
 from clinical.models import AnalysisRecord, Box
 from patients import line_ai, line_alerts, line_dispatch
@@ -250,8 +251,12 @@ def _dispatch_line_event(request: HttpRequest, event: dict):
         # บอทปิดอยู่: ไม่ตอบ (ปุ่มจากการ์ดเก่าก็ไม่ปลุกบอท) แต่เก็บไฟล์ไว้ให้เจ้าหน้าที่ เพราะ LINE ลบทิ้งภายหลัง
         if msg_type in MEDIA_KINDS:
             _store_inbox_media(line_user, message_obj)
-        elif detect_clinical_intent(raw_text)[1]:
-            _handle_emergency_while_bot_off(request, line_user, patient, raw_text, message_obj.get('id', ''), reply_token)
+        else:
+            # บอทปิดเป็นแชทของทีมขาย ใช้เฉพาะข้อความนี้ ให้ตรงกับที่ line_relay ตัดสินว่าไม่ส่งต่อ
+            red_flag = red_flags.detect(raw_text)
+            if red_flag:
+                _handle_emergency_while_bot_off(request, line_user, patient, raw_text, message_obj.get('id', ''),
+                                                reply_token, red_flag)
         return
 
     _touch_bot(line_user)
@@ -285,29 +290,40 @@ def _handle_line_text(request: HttpRequest, patient: Patient, line_user_id: str,
     ข้อความของผู้ป่วยที่ลงทะเบียนแล้ว: ถามใบนัด/ผลตรวจตอบจากระบบทันที นอกนั้น AI คุยต่อ
     ทุกข้อความ (และคำตอบของ AI) ต่อเข้ารอบแชทเดียวกันให้หมออ่าน
     """
+    # ฉุกเฉินต้องมาก่อนคำสั่งอื่น เช่น "นัดหมอหน่อย เจ็บหน้าอก" ต้องได้คำเตือน ไม่ใช่ใบนัด
+    red_flag = red_flags.detect(raw_text, _recent_patient_texts(patient))
     text = raw_text.lower()
-    if any(k in text for k in APPOINTMENT_WORDS):
-        _send_appointment_reply(request, patient, line_user_id, reply_token)
-        return
-    if any(k in text for k in REPORT_WORDS):
-        _send_latest_report_reply(request, patient, line_user_id, reply_token)
-        return
+    if not red_flag:
+        if any(k in text for k in APPOINTMENT_WORDS):
+            _send_appointment_reply(request, patient, line_user_id, reply_token)
+            return
+        if any(k in text for k in REPORT_WORDS):
+            _send_latest_report_reply(request, patient, line_user_id, reply_token)
+            return
 
-    is_clinical, is_urgent, _ = detect_clinical_intent(raw_text)
+    is_clinical = detect_clinical_intent(raw_text)[0] or bool(red_flag)
     box = services_intake.open_session(patient, Box.Source.LINE)
     already_flagged = (box.contents or {}).get('red_flag')
-    services_intake.append_message(box, 'text', text=raw_text, external_id=message_id, red_flag=is_urgent,
+    services_intake.append_message(box, 'text', text=raw_text, external_id=message_id, red_flag=bool(red_flag),
                                    has_symptoms=is_clinical)
-    if is_urgent:
+    if red_flag:
         if not already_flagged:
             line_alerts.notify_emergency(request, box)
-        _reply(reply_token, line_ai.emergency_card())
+        _reply(reply_token, line_ai.emergency_card(hit=red_flag))
         return
     line_ai.answer_question(line_user_id, patient, raw_text, reply_token, box_id=box.id)
 
 
+def _recent_patient_texts(patient: Patient) -> list:
+    """ข้อความก่อนหน้าในรอบแชทที่ยังเปิดอยู่ ใช้จับอาการที่คนไข้ทยอยเล่าทีละข้อความ"""
+    box = Box.objects.filter(patient=patient, source=Box.Source.LINE, status=Box.Status.DRAFT).order_by('-created_at').first()
+    if not box or not box.last_activity_at or timezone.now() - box.last_activity_at > services_intake.line_idle_limit():
+        return []
+    return [m.get('text', '') for m in (box.contents or {}).get('messages', []) if m.get('sender') == 'patient']
+
+
 def _handle_emergency_while_bot_off(request: HttpRequest, line_user: LineUser, patient, raw_text: str, message_id: str,
-                                    reply_token: str) -> None:
+                                    reply_token: str, red_flag) -> None:
     """ข้อยกเว้นข้อเดียวของบอทปิด: อาจเป็นเรื่องชีวิต จึงเตือนโทร 1669 และแจ้งทีมแพทย์"""
     if patient:
         box = services_intake.open_session(patient, Box.Source.LINE)
@@ -321,7 +337,7 @@ def _handle_emergency_while_bot_off(request: HttpRequest, line_user: LineUser, p
             record.raw_payload = {**(record.raw_payload or {}), 'emergency_alert': True}
             record.save(update_fields=['raw_payload'])
         line_alerts.notify_unbound_emergency(request, line_user)
-    _reply(reply_token, line_ai.emergency_card(closable=False))
+    _reply(reply_token, line_ai.emergency_card(closable=False, hit=red_flag))
 
 
 def _store_inbox_media(line_user: LineUser, message_obj: dict) -> None:

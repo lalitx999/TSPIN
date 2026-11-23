@@ -23,10 +23,12 @@ from django.views.decorators.http import require_GET, require_POST
 
 from accounts.models import AuditLog, User
 from accounts.views import get_client_ip
+from ai_service import red_flags
 from clinical import media_store, services_intake
 from clinical.models import Box
 from intelligence import ai_budget
 from intelligence.models import AssistantMessage, AssistantThread
+from patients import line_alerts
 from portal_patient.views import get_current_patient
 
 logger = logging.getLogger('tspi.portal.assistant')
@@ -262,12 +264,20 @@ def assistant_send_api(request: HttpRequest, thread_id: int) -> JsonResponse:
         title_src = display_text.replace('[ส่งคลิปเสียง]', 'สอบถามด้วยเสียง').replace('[ส่งรูปภาพ', 'สอบถามจากรูปภาพ')
         thread.title = title_src[:40] + ('…' if len(title_src) > 40 else '')
 
-    provider = settings.AI_SOAP_PROVIDER
-    allowed, budget_msg = ai_budget.check_budget(provider)
-    data = {}
-    if allowed:
-        history = [{'role': m.role, 'content': m.content} for m in thread.messages.all()][-8:]
-        patient_ctx = services_intake.build_anonymous_patient_context(get_current_patient(request.user))
+    history = [{'role': m.role, 'content': m.content} for m in thread.messages.all()][-8:]
+    current_patient = get_current_patient(request.user)
+    red_flag = red_flags.detect(display_text, [m['content'] for m in history[:-1] if m['role'] == 'user'])
+    if red_flag:
+        # ไม่ขึ้นกับงบ AI: ฉุกเฉินต้องตอบได้เสมอ
+        staff_alerted = _flag_emergency(request, current_patient, display_text)
+        data = {'answer': red_flags.message(red_flag, staff_alerted=staff_alerted), 'kind': 'emergency', 'sources': []}
+        allowed, budget_msg = True, ''
+    else:
+        provider = settings.AI_SOAP_PROVIDER
+        allowed, budget_msg = ai_budget.check_budget(provider)
+        data = {}
+    if allowed and not red_flag:
+        patient_ctx = services_intake.build_anonymous_patient_context(current_patient)
         payload = {'messages': history}
         if patient_ctx:
             payload['patient_context'] = patient_ctx
@@ -296,6 +306,18 @@ def assistant_send_api(request: HttpRequest, thread_id: int) -> JsonResponse:
     )
     thread.save(update_fields=['title', 'updated_at'])
     return JsonResponse({'thread': _thread_json(thread), 'messages': [_message_json(user_msg), _message_json(bot_msg)]})
+
+
+def _flag_emergency(request: HttpRequest, patient, text: str) -> bool:
+    """ส่งข้อความฉุกเฉินเข้าคิวของทีมแพทย์ คืน True เมื่อเข้าคิวแล้วจริง เพื่อไม่บอกคนไข้เกินจริง"""
+    if not patient:
+        return False
+    box = services_intake.open_session(patient, Box.Source.WEB)
+    already_flagged = (box.contents or {}).get('red_flag')
+    services_intake.append_message(box, 'text', text=text, red_flag=True, has_symptoms=True)
+    if not already_flagged:
+        line_alerts.notify_emergency(request, box)
+    return True
 
 
 @login_required

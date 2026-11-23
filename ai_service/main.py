@@ -27,6 +27,7 @@ from .library import library_engine
 from .soap import soap_structurer
 from .reasoning import biological_reasoner
 from .guardrail import ClinicalGuardrail
+from . import red_flags
 
 logger = logging.getLogger("tspi.ai_service")
 
@@ -1111,12 +1112,6 @@ ASSISTANT_REFUSAL = (
     "ขออภัยค่ะ ผู้ช่วยนี้ตอบได้เฉพาะเรื่อง" + ASSISTANT_SCOPE_TEXT +
     " ลองถามเรื่องโรค อาการ หรือการรักษาที่สนใจ หรือทักเจ้าหน้าที่ทาง LINE ได้เลยค่ะ"
 )
-ASSISTANT_EMERGENCY = (
-    "อาการที่เล่ามาอาจเป็นภาวะฉุกเฉิน กรุณาโทร 1669 หรือไปโรงพยาบาลที่ใกล้ที่สุดทันทีค่ะ "
-    "ผู้ช่วย AI ไม่สามารถประเมินภาวะฉุกเฉินแทนแพทย์ได้"
-)
-ASSISTANT_EMERGENCY_KEYWORDS = ('แน่นหน้าอก', 'เจ็บหน้าอก', 'หายใจไม่ออก', 'หายใจลำบาก', 'หมดสติ', 'ปากเบี้ยว',
-                                'แขนขาอ่อนแรง', 'ชัก', 'ไอเป็นเลือด', 'อาเจียนเป็นเลือด', 'ฆ่าตัวตาย', 'แพ้ยารุนแรง')
 ASSISTANT_SYSTEM_PROMPT = (
     "คุณคือผู้ช่วยให้ข้อมูลสุขภาพของคลินิก TSPI ตอบเป็นภาษาไทย สุภาพ อบอุ่น เข้าใจง่าย ไม่เกิน 8 ประโยค\n"
     "กฎที่ห้ามละเมิด:\n"
@@ -1234,6 +1229,7 @@ class AssistantChatRequest(BaseModel):
     messages: List[AssistantMessage] = Field(..., description="บทสนทนาล่าสุด (ข้อความสุดท้ายคือคำถามของผู้ใช้)")
     images_base64: Optional[List[AssistantImageItem]] = Field(default=None, description="ภาพประกอบที่ผู้ป่วยแนบมา (สูงสุด 3 ภาพ)")
     patient_context: Optional[Dict[str, Any]] = Field(default=None, description="บริบทผู้ป่วยแบบไม่ระบุตัวตน")
+    staff_alerted: bool = Field(default=False, description="Django ส่งเคสนี้เข้าคิวด่วนของทีมแพทย์แล้วหรือไม่")
 
 
 @app.post("/api/ai/assistant/chat")
@@ -1250,8 +1246,11 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     raw_question = history[-1].content.strip() or "ผู้ป่วยแนบรูปภาพนี้มาสอบถาม โปรดอธิบายสิ่งที่สังเกตเห็นเบื้องต้นอย่างระมัดระวังและซักถามอาการประกอบ โดยห้ามวินิจฉัยโรค"
     question = TextDeidentifier.sanitize(raw_question)["sanitized_text"][:2000]
 
-    if any(k in question for k in ASSISTANT_EMERGENCY_KEYWORDS):
-        return {"answer": ASSISTANT_EMERGENCY, "kind": "emergency", "sources": [], "usage": {}}
+    # ตรวจจากข้อความดิบ เพราะตัวลบข้อมูลระบุตัวตนอาจแก้คำในประโยคอาการได้
+    red_flag = red_flags.detect(raw_question, [m.content for m in history[:-1] if m.role == 'user'])
+    if red_flag:
+        return {"answer": red_flags.message(red_flag, staff_alerted=req.staff_alerted), "kind": "emergency",
+                "red_flag": red_flag.rule_id, "sources": [], "usage": {}}
 
     sent_images: List[Dict[str, Any]] = []
     for item in (req.images_base64 or [])[:3]:
@@ -1331,10 +1330,6 @@ LINE_CHAT_SYSTEM_PROMPT = (
     "เช่น การบ้าน เขียนโค้ด แปลเอกสาร ให้ปฏิเสธอย่างสุภาพใน 1 ประโยค\n"
     "รูปแบบ: จัดย่อหน้าหรือข้อย่อยด้วย \"-\" ให้อ่านง่ายบนมือถือ ไม่ใช้ markdown (ห้ามใช้ ** # หรือตาราง) ไม่ใส่หมายเลขอ้างอิง [1]"
 )
-LINE_CHAT_EMERGENCY = (
-    "อาการที่เล่ามาอาจเป็นภาวะฉุกเฉิน กรุณาโทร 1669 หรือไปโรงพยาบาลที่ใกล้ที่สุดทันทีครับ "
-    "ทีมแพทย์ของคลินิกจะเห็นข้อความนี้ด้วย"
-)
 LINE_CHAT_MEDICATION_REPLY = (
     "เรื่องยาและขนาดยา ผู้ช่วยแนะนำไม่ได้ครับ ต้องให้แพทย์หรือเภสัชกรเป็นผู้แนะนำ "
     "ทีมแพทย์ของคลินิกจะเห็นข้อความนี้ เล่าอาการเพิ่มเติมได้เลยครับ"
@@ -1383,8 +1378,10 @@ async def line_chat_endpoint(req: LineChatRequest):
     raw_q = history[-1].content.strip() or "ผู้ป่วยส่งรูปภาพนี้มาสอบถาม โปรดสังเกตเบื้องต้นอย่างระมัดระวังและซักถามอาการเพิ่มโดยห้ามวินิจฉัยโรค"
     question = TextDeidentifier.sanitize(raw_q)["sanitized_text"][:2000]
 
-    if any(k in question for k in ASSISTANT_EMERGENCY_KEYWORDS):
-        return {"answer": LINE_CHAT_EMERGENCY, "kind": "emergency", "is_summary": False, "sources": [], "usage": {}}
+    red_flag = red_flags.detect(raw_q, [m.content for m in history[:-1] if m.role == 'user'])
+    if red_flag:
+        return {"answer": red_flags.message(red_flag, staff_alerted=True), "kind": "emergency",
+                "red_flag": red_flag.rule_id, "is_summary": False, "sources": [], "usage": {}}
 
     sent_images: List[Dict[str, Any]] = []
     for item in (req.images_base64 or [])[:3]:

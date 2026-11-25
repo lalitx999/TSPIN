@@ -133,7 +133,8 @@ class Command(BaseCommand):
 
             parsed_mappings.append({
                 'axis_id': axis_id,
-                'axis_name': axis_str,
+                # ชื่อจากทะเบียนกลางที่แพทย์ยืนยัน ไม่ใช้ข้อความใน Excel ที่อาจเป็นชื่อย่อ
+                'axis_name': f"Axis {axis_id}: {CANONICAL_39_AXES[axis_id]}" if axis_id in CANONICAL_39_AXES else axis_str,
                 'category_number': cat_num,
                 'category_name': c2.split('\n')[0].strip() if c2 else '',
                 'scope_status': scope_status,

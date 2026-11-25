@@ -574,46 +574,8 @@ SUGGEST_AXES_PROMPT = """คุณคือ TSPI Clinical Systems Biology AI Cop
 หน้าที่ของคุณ:
 วิเคราะห์ข้อมูลการตรวจของผู้ป่วย (SOAP, สัญญาณชีพ, ประวัติแพ้ยา, โรคประจำตัว) เพื่อประเมินความผิดปกติของ "39 แกนชีววิทยา (39 Canonical Biological Axes)" ตามหลัก Functional & Systems Medicine
 
-รายชื่อ 39 แกนชีววิทยา:
-Axis 1: Systemic Inflammatory Load (การอักเสบระดับระบบ)
-Axis 2: Innate & Adaptive Immune Balance (สมดุลภูมิคุ้มกัน)
-Axis 3: Immune Senescence & Exhaustion (ความเสื่อมของภูมิคุ้มกัน)
-Axis 4: Chronic Latent Infection Burden (การติดเชื้อเรื้อรังแฝง)
-Axis 5: Glucose–Insulin Regulation (การควบคุมกลูโคสและอินซูลิน)
-Axis 6: Lipid Metabolism & Transport (การเผาผลาญและขนส่งไขมัน)
-Axis 7: Metabolic Flexibility & Energy Allocation (ความยืดหยุ่นทางเมแทบอลิซึม)
-Axis 8: Mitochondrial Network (เครือข่ายไมโทคอนเดรีย)
-Axis 9: Bioenergetic & Redox Coupling (การจับคู่พลังงานและรีดอกซ์)
-Axis 10: Metabolic Organ Cross-talk (การสื่อสารระหว่างอวัยวะเมแทบอลิก)
-Axis 11: DNA Repair & Genomic Stability (การซ่อมแซมดีเอ็นเอ)
-Axis 12: Epigenetic Programming (การควบคุมเอพิเจเนติกส์)
-Axis 13: Telomere Dynamics (พลวัตของเทโลเมียร์)
-Axis 14: Cellular Senescence & SASP (เซลล์ชราภาพ)
-Axis 15: Detoxification & Cellular Defense (การขับสารพิษและการปกป้องเซลล์)
-Axis 16: Upper GI & Digestive Capacity (ระบบย่อยอาหารส่วนบนและกรดกระเพาะ)
-Axis 17: Intestinal Barrier Integrity (ความสมบูรณ์ของเยื่อบุลำไส้และลำไส้รั่ว)
-Axis 18: Microbiome Diversity & Ecology (ความหลากหลายของจุลชีพในลำไส้)
-Axis 19: Gut–Immune–Systemic Axis (แกนลำไส้-ภูมิคุ้มกัน-ระบบ)
-Axis 20: Endothelial Function & Microcirculation (การทำงานของเยื่อบุหลอดเลือดและการไหลเวียนโลหิตฝอย)
-Axis 21: Arterial Stiffness & Vascular Compliance (ความยืดหยุ่นของหลอดเลือดแดง)
-Axis 22: Tissue Perfusion & Oxygenation (การลำเลียงออกซิเจนและการซึมซาบเนื้อเยื่อ)
-Axis 23: Lymphatic Drainage & Fluid Homeostasis (การระบายน้ำเหลืองและสมดุลของเหลว)
-Axis 24: Extracellular Matrix Dynamics (พลวัตของโครงร่างค้ำจุนภายนอกเซลล์)
-Axis 25: Wound Healing & Fibrogenic Balance (การสมานแผลและสมดุลพังผืด)
-Axis 26: Bone Remodeling & Mineral Homeostasis (การสร้างและสลายกระดูก)
-Axis 27: Stem Cell Niche & Regenerative Capacity (สเต็มเซลล์และความสามารถในการฟื้นฟู)
-Axis 28: Skeletal Muscle Mass & Quality (มวลและคุณภาพของกล้ามเนื้อลาย)
-Axis 29: Neuromuscular Junction & Motor Unit Integrity (การเชื่อมต่อประสาทและกล้ามเนื้อ)
-Axis 30: Connective Tissue Integrity (ความแข็งแรงของเนื้อเยื่อเกี่ยวพัน)
-Axis 31: HPA Axis & Stress Response (แกน HPA และการตอบสนองต่อความเครียด/คอร์ติซอล)
-Axis 32: Thyroid Hormone Economy (ระบบฮอร์โมนไทรอยด์)
-Axis 33: Sex Steroid & Reproductive Endocrine (ฮอร์โมนเพศ)
-Axis 34: Central Neurotransmitter Balance (สมดุลสารสื่อประสาทส่วนกลาง)
-Axis 35: Autonomic Nervous System & Vagal Tone (ระบบประสาทอัตโนมัติและ Vagal Tone)
-Axis 36: Sleep Architecture & Circadian Rhythm (วงจรการนอนและจังหวะชีวภาพ)
-Axis 37: Blood–Brain Barrier & Neuroinflammation (แผงกั้นเลือด-สมองและการอักเสบในระบบประสาท)
-Axis 38: Hepatorenal Clearance (การขจัดสารพิษของตับและไต)
-Axis 39: Systemic Immune–Oncology Surveillance (ระบบเฝ้าระวังภูมิคุ้มกันระดับโมเลกุล)
+รายชื่อ 39 แกนชีววิทยา (ตามตารางที่แพทย์ยืนยัน):
+""" + "\n".join(axis_registry.axis_label(i) for i in axis_registry.OFFICIAL_39_AXES) + """
 
 เกณฑ์การให้คะแนน:
 - 50 คะแนน = ปกติ/ยังไม่พบสัญญาณบ่งชี้ชัดเจน (Default baseline)

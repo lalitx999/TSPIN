@@ -15,78 +15,28 @@ from .schemas import (
     IronSafetyStatusEnum,
 )
 
-CANONICAL_39_AXES = {
-    1: "Systemic Inflammatory Load",
-    2: "Innate & Adaptive Immune Balance",
-    3: "Immune Senescence & Exhaustion",
-    4: "Chronic Latent Infection Burden",
-    5: "Glucose–Insulin Regulation",
-    6: "Lipid Metabolism & Transport",
-    7: "Metabolic Flexibility & Energy Allocation",
-    8: "Mitochondrial Network",
-    9: "Bioenergetic & Redox Coupling",
-    10: "Metabolic Organ Cross-talk",
-    11: "DNA Repair & Genomic Stability",
-    12: "Epigenetic Programming",
-    13: "Telomere Dynamics",
-    14: "Cellular Senescence & SASP",
-    15: "Detoxification & Cellular Defense",
-    16: "Upper GI & Digestive Capacity",
-    17: "Intestinal Barrier Integrity",
-    18: "Microbiome Diversity & Ecology",
-    19: "Gut–Immune–Systemic Axis",
-    20: "Endothelial Function & Microcirculation",
-    21: "Arterial Stiffness & Vascular Compliance",
-    22: "Tissue Perfusion & Oxygenation",
-    23: "Lymphatic Drainage & Fluid Homeostasis",
-    24: "Extracellular Matrix Dynamics",
-    25: "Wound Healing & Fibrogenic Balance",
-    26: "Bone Remodeling & Mineral Homeostasis",
-    27: "Stem Cell Niche & Regenerative Capacity",
-    28: "Skeletal Muscle Mass & Quality",
-    29: "Neuromuscular Junction & Motor Unit Integrity",
-    30: "Connective Tissue Integrity",
-    31: "Female Hormone Network",
-    32: "Male Androgen",
-    33: "Thyroid–Adrenal–Growth",
-    34: "Neuro–Sleep–Stress–Brain Clearance",
-    35: "Visceral Organ Functional Reserve",
-    36: "Oncology",
-    37: "Oncologic Cell Fate",
-    38: "Tumor Microenvironment & Metastatic Dynamics",
-    39: "Genomic Regulation Homeostasis"
-}
+from ai_service.axis_registry import OFFICIAL_12_DOMAINS, OFFICIAL_39_AXES
 
-# Accepted UI Display Aliases mapped to Canonical Names
+# ชื่อแกนชุดเดียวของทั้งระบบ มาจาก ai_service/axis_registry.py (ตารางที่แพทย์ยืนยัน 2026-11-25)
+CANONICAL_39_AXES = dict(OFFICIAL_39_AXES)
+
+# ชื่อย่อหรือตัวสะกดอื่นที่ความหมายเดียวกับชื่อหลักเท่านั้น
+# ห้ามใส่ชื่อชุดเก่าของ EMR ที่ความหมายต่างจากแกนเลขเดียวกัน เช่น A26 "Bone Remodeling & Mineral Homeostasis"
 AXIS_DISPLAY_ALIASES = {
-    2: ["Immune Homeostasis"],
     3: ["Pathogen Defense"],
-    4: ["Post‑Infectious Persistence"],
-    6: ["Lipid–Lipotoxicity"],
-    7: ["Nutrient Sensing (AMPK–mTOR)"],
-    9: ["Oxidative Stress"],
-    10: ["Proteostasis–Autophagy–Lysosome"],
+    4: ["Post\u2011Infectious Persistence"],
+    9: ["Oxidative Stress & Redox Balance"],
     12: ["Epigenetic Regulation"],
-    13: ["Longevity Signaling (SIRT–FOXO–IGF)"],
-    14: ["Senescence & SASP"],
-    16: ["Digestive–Absorptive"],
-    17: ["Microbiome Ecology"],
-    18: ["Gut Barrier & Mucosal Integrity"],
-    19: ["Colon Biofilm & Mucosal Burden"],
-    20: ["Endothelial Function"],
-    21: ["Vascular Remodeling & Microcirculation"],
-    22: ["Thrombosis–Hemostasis"],
-    23: ["Hemodynamics & Arterial Elasticity"],
-    24: ["Wound Healing (Internal + External)"],
-    25: ["Fibrosis & ECM Remodeling"],
-    26: ["Stem Cell & Hematopoiesis"],
-    27: ["Glycation / Carbonyl Stress (AGE)"],
-    28: ["Muscle Protein Turnover"],
-    29: ["Bone Remodeling"],
+    14: ["Cellular Senescence & SASP"],
+    15: ["Detoxification Capacity"],
+    16: ["Digestive–Absorptive Function"],
+    24: ["Wound Healing"],
+    27: ["Glycation / Carbonyl Stress"],
+    31: ["Female Hormone Network"],
     32: ["Male Androgen Network"],
     33: ["Thyroid–Adrenal–Growth Axis"],
+    34: ["Neuro–Sleep–Stress–Brain Clearance"],
     35: ["Organ Resilience & Functional Reserve"],
-    36: ["Local Organ & Tissue Interface"],
 }
 
 
@@ -99,20 +49,7 @@ def resolve_canonical_axis_name(axis_id: int, name: str) -> str:
         return canonical
     return name
 
-CANONICAL_12_DOMAINS = {
-    "D1": "Immune–Infection Governance",
-    "D2": "Metabolic–Energy Core",
-    "D3": "Genomic Programming",
-    "D4": "Detoxification & Cellular Defense",
-    "D5": "Digestive–Gut Ecosystem",
-    "D6": "Vascular–Circulation",
-    "D7": "Repair–Regeneration",
-    "D8": "Musculoskeletal & Structural Integrity",
-    "D9": "Endocrine Network",
-    "D10": "Neurological Regulation",
-    "D11": "Organ Resilience",
-    "D12": "Oncology & System-Level Regulation"
-}
+CANONICAL_12_DOMAINS = {f"D{n}": name for n, name in OFFICIAL_12_DOMAINS.items()}
 
 CANONICAL_9_STEPS = [
     "Detoxification",

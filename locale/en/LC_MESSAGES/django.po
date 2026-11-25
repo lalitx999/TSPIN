@@ -723,9 +723,8 @@ msgid "ความหลากหลายของจุลินทรีย�
 msgstr "Diversity of the gut microbiome"
 
 #: apps/portal_patient/views.py:221
-msgid "การเชื่อมโยงระบบทางเดินอาหาร ภูมิคุ้มกัน และการอักเสบทั้งระบบ"
-msgstr ""
-"Links between the digestive system, immunity and whole-body inflammation"
+msgid "ภาระไบโอฟิล์มและเยื่อเมือกในลำไส้ใหญ่ (Colon Biofilm & Mucosal Burden)"
+msgstr "Biofilm and mucosal burden in the colon (Colon Biofilm & Mucosal Burden)"
 
 #: apps/portal_patient/views.py:222
 msgid "วงจรการนอนหลับ สมดุลความเครียด และการกำจัดของเสียในสมอง (Glymphatic System)"

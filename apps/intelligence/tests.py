@@ -188,12 +188,12 @@ class KnowledgeRagBrainAndReviewIntegrationTests(TestCase):
             phone='0888888888',
             allergies='Penicillin'
         )
-        # กำหนดคะแนน 39 แกนให้เข้าเงื่อนไข RULE_001: AXIS_1 > 70 AND AXIS_19 > 60
+        # กำหนดคะแนน 39 แกนให้เข้าเงื่อนไข RULE_001: AXIS_1 > 70 AND AXIS_34 > 60
         BiologicalRecord.objects.create(
             patient=self.patient,
             doctor=self.doctor,
             axis_1=82,
-            axis_19=74,
+            axis_34=74,
             axis_5=68
         )
         self.client = Client()
@@ -248,7 +248,7 @@ class KnowledgeRagBrainAndReviewIntegrationTests(TestCase):
         self.assertFalse(doc.is_active)
 
     def test_tspi_brain_traceability_and_artifact_dispatch_flow(self):
-        # 1. หน้า TSPI Brain แสดงรอยแยกจริงและ RULE_001 ถูก Trigger (AXIS_1=82 > 70, AXIS_19=74 > 60)
+        # 1. หน้า TSPI Brain แสดงรอยแยกจริงและ RULE_001 ถูก Trigger (AXIS_1=82 > 70, AXIS_34=74 > 60)
         resp = self.client.get(reverse('patients:doctor_tspi_brain') + f'?patient_id={self.patient.pk}')
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Neuroinflammation Alert')

@@ -7,7 +7,10 @@ from ai_service.axis_registry import (
     EVIDENCE_PRESENT_NO_SCORING_RULE_AXES,
     HYPOTHESIS_AXES,
     MARKER_AXIS_RELATIONS,
+    OFFICIAL_12_DOMAINS,
     OFFICIAL_39_AXES,
+    REGISTRY_VERSION,
+    domain_axes,
 )
 
 
@@ -26,21 +29,11 @@ OFFICIAL_9_STEPS = [
 # domain_type: PRIMARY domains roll up into system_priorities (treatment-priority ranking).
 # Canonical 12 Domains frozen from TSPI Master Data ONLY.
 SYSTEM_DOMAINS = {
-    "Domain 1 — Immune–Infection Governance": {"code": "D1", "canonical_name": "Immune–Infection Governance", "axes": [1, 2, 3, 4], "domain_type": "PRIMARY"},
-    "Domain 2 — Metabolic–Energy Core": {"code": "D2", "canonical_name": "Metabolic–Energy Core", "axes": [5, 6, 7, 8, 9, 10], "domain_type": "PRIMARY"},
-    "Domain 3 — Genomic Programming": {"code": "D3", "canonical_name": "Genomic Programming", "axes": [11, 12, 13, 14], "domain_type": "PRIMARY"},
-    "Domain 4 — Detoxification & Cellular Defense": {"code": "D4", "canonical_name": "Detoxification & Cellular Defense", "axes": [15], "domain_type": "PRIMARY"},
-    "Domain 5 — Digestive–Gut Ecosystem": {"code": "D5", "canonical_name": "Digestive–Gut Ecosystem", "axes": [16, 17, 18, 19], "domain_type": "PRIMARY"},
-    "Domain 6 — Vascular–Circulation": {"code": "D6", "canonical_name": "Vascular–Circulation", "axes": [20, 21, 22, 23], "domain_type": "PRIMARY"},
-    "Domain 7 — Repair–Regeneration": {"code": "D7", "canonical_name": "Repair–Regeneration", "axes": [24, 25, 26, 27], "domain_type": "PRIMARY"},
-    "Domain 8 — Musculoskeletal & Structural Integrity": {"code": "D8", "canonical_name": "Musculoskeletal & Structural Integrity", "axes": [28, 29, 30], "domain_type": "PRIMARY"},
-    "Domain 9 — Endocrine Network": {"code": "D9", "canonical_name": "Endocrine Network", "axes": [31, 32, 33], "domain_type": "PRIMARY"},
-    "Domain 10 — Neurological Regulation": {"code": "D10", "canonical_name": "Neurological Regulation", "axes": [34], "domain_type": "PRIMARY"},
-    "Domain 11 — Organ Resilience": {"code": "D11", "canonical_name": "Organ Resilience", "axes": [35], "domain_type": "PRIMARY"},
-    "Domain 12 — Oncology & System-Level Regulation": {"code": "D12", "canonical_name": "Oncology & System-Level Regulation", "axes": [36, 37, 38, 39], "domain_type": "PRIMARY"},
+    f"Domain {n} — {name}": {"code": f"D{n}", "canonical_name": name, "axes": domain_axes(n), "domain_type": "PRIMARY"}
+    for n, name in OFFICIAL_12_DOMAINS.items()
 }
 
-CANONICAL_REGISTRY_VERSION = "tspi-core-registry-2026-09-30"
+CANONICAL_REGISTRY_VERSION = REGISTRY_VERSION
 
 
 def canonical_domain_registry():

@@ -3,7 +3,7 @@
     {
       "id": "RULE_001",
       "name": "Neuroinflammation Alert",
-      "condition": "AXIS_1 > 70 AND AXIS_19 > 60",
+      "condition": "AXIS_1 > 70 AND AXIS_34 > 60",
       "action": "RECOMMEND_MODULE",
       "params": {
         "moduleId": "TSPI-NEURO-01",
@@ -14,7 +14,7 @@
     {
       "id": "RULE_002",
       "name": "Metabolic Distress",
-      "condition": "AXIS_5 > 80 AND AXIS_12 > 50",
+      "condition": "AXIS_5 > 80 AND AXIS_8 > 50",
       "action": "RECOMMEND_MODULE",
       "params": {
         "moduleId": "TSPI-METAB-01",
@@ -25,7 +25,7 @@
     {
       "id": "RULE_003",
       "name": "Liver-Gut Feedback Loop",
-      "condition": "AXIS_15 > 60 AND AXIS_18 > 60",
+      "condition": "AXIS_15 > 60 AND AXIS_17 > 60",
       "action": "RECOMMEND_MODULE",
       "params": {
         "moduleId": "TSPI-DETOX-01",

@@ -576,19 +576,19 @@
         { biomarker: 'HOMA-IR', domain: 'Metabolic–Energy Core', axis: 'Axis 5: Glucose–Insulin Regulation', threshold: '> 2.0', weight: 'Critical' },
         { biomarker: 'HbA1c', domain: 'Metabolic–Energy Core', axis: 'Axis 5: Glucose–Insulin Regulation', threshold: '> 5.7 %', weight: 'Moderate' },
         { biomarker: 'TG / HDL Ratio', domain: 'Metabolic–Energy Core', axis: 'Axis 6: Lipid–Lipotoxicity', threshold: '> 2.5', weight: 'Moderate' },
-        { biomarker: '8-OHdG', domain: 'Genomic Programming', axis: 'Axis 9: DNA Damage Response & Telomere', threshold: '> 5.0 ng/mg', weight: 'High' },
-        { biomarker: 'ALT / AST', domain: 'Detoxification & Cellular Clearance', axis: 'Axis 11: Phase I/II Hepatic Biotransformation', threshold: '> 35 U/L', weight: 'High' },
-        { biomarker: 'Zonulin', domain: 'Digestive–Gut Ecosystem', axis: 'Axis 15: Gut Mucosal Barrier & Tight Junctions', threshold: '> 38 ng/mL', weight: 'Critical' },
-        { biomarker: 'Calprotectin', domain: 'Digestive–Gut Ecosystem', axis: 'Axis 15: Gut Mucosal Barrier & Tight Junctions', threshold: '> 50 ug/g', weight: 'High' },
-        { biomarker: 'Endothelin-1', domain: 'Vascular–Circulation', axis: 'Axis 17: Endothelial Function & Nitric Oxide', threshold: '> 2.0 pg/mL', weight: 'Moderate' },
-        { biomarker: 'TGF-beta 1', domain: 'Repair–Regeneration', axis: 'Axis 21: Tissue Remodeling & Fibrosis', threshold: '> 35 ng/mL', weight: 'High' },
-        { biomarker: 'CK-MB / Troponin', domain: 'Musculoskeletal & Structural', axis: 'Axis 25: Muscle Protein Synthesis & Turnover', threshold: 'Elevated', weight: 'Critical' },
-        { biomarker: 'Estradiol / Progesterone', domain: 'Endocrine Network', axis: 'Axis 28: Gonadal Hormone Balance', threshold: 'Ratio Imbalance', weight: 'Moderate' },
-        { biomarker: 'Cortisol (Morning)', domain: 'Endocrine Network', axis: 'Axis 26: HPA Axis Dynamics & Cortisol Rhythm', threshold: 'Out of 10-20 ug/dL', weight: 'Moderate' },
-        { biomarker: 'eGFR', domain: 'Organ Axis', axis: 'Axis 33: Cardiorenal Synergies & Pressure', threshold: '< 90 mL/min', weight: 'High' },
-        { biomarker: 'CEA / CA-19-9 / AFP', domain: 'Oncology & System-Level', axis: 'Axis 35: Immune Surveillance & Tumor Environment', threshold: 'Above Cut-off', weight: 'Critical' },
-        { biomarker: 'VEGF / MMP-9', domain: 'Oncology & System-Level', axis: 'Axis 35: Immune Surveillance & Tumor Environment', threshold: 'Elevated', weight: 'Critical' },
-        { biomarker: 'Heavy Metal Efflux', domain: 'Oncology & System-Level', axis: 'Axis 39: Environmental Toxin Burden', threshold: 'Positive Signal', weight: 'Critical' }
+        { biomarker: '8-OHdG', domain: 'Metabolic–Energy Core', axis: 'Axis 9: Oxidative Stress', threshold: '> 5.0 ng/mg', weight: 'High' },
+        { biomarker: 'ALT / AST', domain: 'Detoxification & Cellular clearance', axis: 'Axis 15: Detoxification & Cellular Defense', threshold: '> 35 U/L', weight: 'High' },
+        { biomarker: 'Zonulin', domain: 'Digestive–Gut Ecosystem', axis: 'Axis 18: Gut Barrier & Mucosal Integrity', threshold: '> 38 ng/mL', weight: 'Critical' },
+        { biomarker: 'Calprotectin', domain: 'Digestive–Gut Ecosystem', axis: 'Axis 18: Gut Barrier & Mucosal Integrity', threshold: '> 50 ug/g', weight: 'High' },
+        { biomarker: 'Endothelin-1', domain: 'Vascular–Circulation', axis: 'Axis 20: Endothelial Function', threshold: '> 2.0 pg/mL', weight: 'Moderate' },
+        { biomarker: 'TGF-beta 1', domain: 'Repair–Regeneration', axis: 'Axis 25: Fibrosis & ECM Remodeling', threshold: '> 35 ng/mL', weight: 'High' },
+        { biomarker: 'CK-MB / Troponin', domain: 'Musculoskeletal & Structural Integrity', axis: 'Axis 28: Muscle Protein Turnover', threshold: 'Elevated', weight: 'Critical' },
+        { biomarker: 'Estradiol / Progesterone', domain: 'Endocrine Network', axis: 'Axis 31: Female Hormone', threshold: 'Ratio Imbalance', weight: 'Moderate' },
+        { biomarker: 'Cortisol (Morning)', domain: 'Endocrine Network', axis: 'Axis 33: Thyroid–Adrenal–Growth', threshold: 'Out of 10-20 ug/dL', weight: 'Moderate' },
+        { biomarker: 'eGFR', domain: 'Organ Axis', axis: 'Axis 35: Organ Resilience & Functional Reserve (Organ Meta-Axis)', threshold: '< 90 mL/min', weight: 'High' },
+        { biomarker: 'CEA / CA-19-9 / AFP', domain: 'Oncology & System-Level Regulation', axis: 'Axis 37: Oncologic Cell Fate', threshold: 'Above Cut-off', weight: 'Critical' },
+        { biomarker: 'VEGF / MMP-9', domain: 'Oncology & System-Level Regulation', axis: 'Axis 38: Tumor Microenvironment & Metastatic Dynamics', threshold: 'Elevated', weight: 'Critical' },
+        { biomarker: 'Heavy Metal Efflux', domain: 'Detoxification & Cellular clearance', axis: 'Axis 15: Detoxification & Cellular Defense', threshold: 'Positive Signal', weight: 'Critical' }
     ];
 
     // 2. Populate Ontology Table
@@ -658,7 +658,7 @@
             if (hscrp > 5.0 || il6 > 10.0) score = 88;
             axes.push({
                 axis_id: 1,
-                name: 'Systemic Inflammation & Cytokine Cascades',
+                name: 'Systemic Inflammatory Load',
                 score: score,
                 level: score >= 80 ? 'พยาธิสภาพรุนแรง (Critical)' : 'ความผิดปกติสูง (High)',
                 reason: 'พบค่า hsCRP (' + (hscrp || '-') + ' mg/L) หรือ IL-6 (' + (il6 || '-') + ' pg/mL) สูงเกินเกณฑ์ บ่งชี้การอักเสบเรื้อรังระดับเซลล์'
@@ -671,7 +671,7 @@
             if (homair > 3.0 || insulin > 15.0 || hba1c >= 6.5) score = 85;
             axes.push({
                 axis_id: 5,
-                name: 'Glycemic Regulation & Insulin Sensitivity',
+                name: 'Glucose–Insulin Regulation',
                 score: score,
                 level: score >= 80 ? 'ภาวะดื้ออินซูลินรุนแรง (Critical)' : 'ความไวต่ออินซูลินลดลง (High)',
                 reason: 'HOMA-IR (' + (homair || '-') + ') หรือ Fasting Insulin บ่งชี้ภาวะดื้อต่ออินซูลิน (Insulin Resistance)'
@@ -683,54 +683,54 @@
             let score = tghdl > 3.5 ? 80 : 68;
             axes.push({
                 axis_id: 6,
-                name: 'Lipid Homeostasis & Adipokine Signalling',
+                name: 'Lipid–Lipotoxicity',
                 score: score,
                 level: score >= 80 ? 'ภาวะเป็นพิษจากไขมันสูง (High)' : 'สมดุลไขมันผิดปกติ (Moderate)',
                 reason: 'TG/HDL Ratio (' + tghdl + ') เกิน 2.5 สะท้อนความผิดปกติของอนุภาคไขมันขนาดเล็กและไขมันพอกตับ'
             });
         }
 
-        // Axis 15: Gut Mucosal Barrier
+        // Axis 18: Gut Barrier & Mucosal Integrity
         if ((zonulin && zonulin > 38) || (calprotectin && calprotectin > 50)) {
             let score = (zonulin > 50 || calprotectin > 100) ? 88 : 78;
             axes.push({
-                axis_id: 15,
-                name: 'Gut Mucosal Barrier & Tight Junctions',
+                axis_id: 18,
+                name: 'Gut Barrier & Mucosal Integrity',
                 score: score,
                 level: 'ภาวะลำไส้รั่วซึม (Leaky Gut - Critical)',
                 reason: 'Zonulin (' + (zonulin || '-') + ' ng/mL) หรือ Calprotectin บ่งบอกการอักเสบและการเปิดของช่องรอยต่อเยื่อบุผนังลำไส้'
             });
         }
 
-        // Axis 11: Hepatic Biotransformation
+        // Axis 15: Detoxification & Cellular Defense
         if (alt && alt > 35) {
             let score = alt > 60 ? 82 : 70;
             axes.push({
-                axis_id: 11,
-                name: 'Phase I/II Hepatic Biotransformation',
+                axis_id: 15,
+                name: 'Detoxification & Cellular Defense',
                 score: score,
                 level: 'ตับเผชิญภาระสารพิษสะสม (High)',
                 reason: 'เอนไซม์ตับ ALT (' + alt + ' U/L) สูงกว่า 35 บ่งชี้เซลล์ตับอักเสบหรือการขับสารพิษติดขัด'
             });
         }
 
-        // Axis 9: DNA Damage
+        // Axis 9: Oxidative Stress
         if (ohdg && ohdg > 5.0) {
             let score = ohdg > 8.0 ? 85 : 74;
             axes.push({
                 axis_id: 9,
-                name: 'DNA Damage Response & Telomere Integrity',
+                name: 'Oxidative Stress',
                 score: score,
                 level: 'ความเสียหายสารพันธุกรรม (High)',
                 reason: 'สารบ่งชี้ 8-OHdG (' + ohdg + ' ng/mg) สะท้อนภาวะ Oxidative Stress ที่ทำลายสายดีเอ็นเอ'
             });
         }
 
-        // Axis 17: Endothelial Function
+        // Axis 20: Endothelial Function
         if (endothelin && endothelin > 2.0) {
             axes.push({
-                axis_id: 17,
-                name: 'Endothelial Function & Nitric Oxide',
+                axis_id: 20,
+                name: 'Endothelial Function',
                 score: 68,
                 level: 'หลอดเลือดตึงตัวสูง (Moderate)',
                 reason: 'Endothelin-1 (' + endothelin + ' pg/mL) ส่งผลให้หลอดเลือดหดเกร็งและความดันเลือดแปรปรวน'

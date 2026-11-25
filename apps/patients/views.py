@@ -540,8 +540,8 @@ def doctor_digital_twin(request):
             'name_th': 'สมองและระบบประสาท',
             'name_en': 'Brain & Neuro-Axis',
             'icon': 'fas fa-brain',
-            'axes_ids': [34, 35, 36, 37],
-            'description': 'การควบคุมสารสื่อประสาท, วงจรการนอนหลับ, Vagal Tone, และแผงกั้นเลือด-สมอง',
+            'axes_ids': [34],
+            'description': 'ระบบประสาท การนอนหลับ ความเครียด และการกำจัดของเสียในสมอง (Neuro–Sleep–Stress–Brain Clearance)',
             'matched_modules': ['TSPI-NEURO-CALM-01', 'TSPI-CIRCADIAN-ZEN-04'],
         },
         {
@@ -550,7 +550,7 @@ def doctor_digital_twin(request):
             'name_en': 'Cardio-Vascular Network',
             'icon': 'fas fa-heart-pulse',
             'axes_ids': [20, 21, 22, 23],
-            'description': 'การทำงานของเซลล์เยื่อบุหลอดเลือด (Endothelium), ความยืดหยุ่นของหลอดเลือดแดง, และการไหลเวียนโลหิตฝอย',
+            'description': 'การทำงานของเยื่อบุหลอดเลือด การปรับโครงสร้างหลอดเลือดและไหลเวียนโลหิตฝอย การแข็งตัวของเลือด และพลศาสตร์การไหลเวียน',
             'matched_modules': ['TSPI-VASCO-FLOW-02', 'TSPI-NITRIC-PLUS-06'],
         },
         {
@@ -558,8 +558,8 @@ def doctor_digital_twin(request):
             'name_th': 'ตับและการขจัดสารพิษ',
             'name_en': 'Hepatic & Detoxification',
             'icon': 'fas fa-flask-vial',
-            'axes_ids': [11, 15, 38],
-            'description': 'กระบวนการขับสารพิษของตับ Phase I & II, ภาวะตับคั่งไขมัน (MASH), และการขับของเสียออกทางไต',
+            'axes_ids': [15],
+            'description': 'กระบวนการขับสารพิษและการปกป้องเซลล์ (Detoxification & Cellular Defense)',
             'matched_modules': ['TSPI-CURCUMA-01 (Detox)', 'TSPI-HEPATIC-CLEAR-03'],
         },
         {
@@ -568,7 +568,7 @@ def doctor_digital_twin(request):
             'name_en': 'Gut Ecosystem & Barrier',
             'icon': 'fas fa-utensils',
             'axes_ids': [16, 17, 18, 19],
-            'description': 'ความสมบูรณ์ของเยื่อบุลำไส้ (Intestinal Permeability / Zonulin), ความหลากหลายของจุลชีพ, และแกนลำไส้-ภูมิคุ้มกัน',
+            'description': 'การย่อยและดูดซึม นิเวศจุลินทรีย์ในลำไส้ เกราะเยื่อบุลำไส้ และภาระไบโอฟิล์มในลำไส้ใหญ่',
             'matched_modules': ['TSPI-ABSORN-03 (Gut Barrier)', 'TSPI-SYNBIOTIC-12'],
         },
         {
@@ -585,8 +585,8 @@ def doctor_digital_twin(request):
             'name_th': 'ภูมิคุ้มกันและการอักเสบ',
             'name_en': 'Immune Shield & Inflammation',
             'icon': 'fas fa-shield-virus',
-            'axes_ids': [1, 2, 3, 4, 39],
-            'description': 'ภาวะอักเสบระดับระบบ (Systemic Inflammation / hsCRP), ภูมิคุ้มกันชราภาพ, และระบบเฝ้าระวังภูมิคุ้มกันโมเลกุล',
+            'axes_ids': [1, 2, 3, 4],
+            'description': 'ภาวะอักเสบระดับระบบ (hsCRP) สมดุลภูมิคุ้มกัน การป้องกันเชื้อโรค และผลค้างหลังการติดเชื้อ',
             'matched_modules': ['TSPI-INFLAM-OFF-01', 'TSPI-IMMUNO-REGEN-07'],
         },
         {
@@ -594,8 +594,8 @@ def doctor_digital_twin(request):
             'name_th': 'ไมโทคอนเดรียและเซลล์',
             'name_en': 'Mitochondria & Longevity',
             'icon': 'fas fa-dna',
-            'axes_ids': [8, 9, 10, 14],
-            'description': 'การผลิตพลังงาน ATP, ภาวะ Oxidative Stress (8-OHdG), การซ่อมแซมดีเอ็นเอ, และเซลล์ชราภาพ (SASP)',
+            'axes_ids': [8, 9, 10, 11, 12, 13, 14],
+            'description': 'การผลิตพลังงาน ATP, ภาวะ Oxidative Stress (8-OHdG), การซ่อมแซมดีเอ็นเอ, การควบคุมยีน และเซลล์ชราภาพ (SASP)',
             'matched_modules': ['TSPI-MITO-POWER-09', 'TSPI-LONGEVITY-NAD-11'],
         },
         {
@@ -603,9 +603,36 @@ def doctor_digital_twin(request):
             'name_th': 'กล้ามเนื้อ กระดูก และข้อ',
             'name_en': 'Musculoskeletal & Structure',
             'icon': 'fas fa-bone',
-            'axes_ids': [26, 28, 29, 30],
+            'axes_ids': [28, 29, 30],
             'description': 'มวลและคุณภาพของกล้ามเนื้อ (Sarcopenia), ความหนาแน่นกระดูก, และการฟื้นฟูเนื้อเยื่อเกี่ยวพัน/ข้อต่อ',
             'matched_modules': ['TSPI-DERRIS-SCANDENS-04', 'TSPI-OSTEO-MATRIX-10'],
+        },
+        {
+            'id': 'repair_regeneration',
+            'name_th': 'การซ่อมแซมและฟื้นฟูเนื้อเยื่อ',
+            'name_en': 'Repair & Regeneration',
+            'icon': 'fas fa-band-aid',
+            'axes_ids': [24, 25, 26, 27],
+            'description': 'การสมานแผล พังผืดและโครงร่างนอกเซลล์ สเต็มเซลล์และการสร้างเม็ดเลือด และภาวะ Glycation (AGE)',
+            'matched_modules': [],
+        },
+        {
+            'id': 'organ_reserve',
+            'name_th': 'อวัยวะและเนื้อเยื่อเฉพาะที่',
+            'name_en': 'Organ Axis',
+            'icon': 'fas fa-lungs',
+            'axes_ids': [35, 36],
+            'description': 'ความสำรองการทำงานของอวัยวะ เช่น ตับ ไต หัวใจ (eGFR) และเนื้อเยื่อเฉพาะที่',
+            'matched_modules': [],
+        },
+        {
+            'id': 'oncology_regulation',
+            'name_th': 'การควบคุมเซลล์และระดับระบบ',
+            'name_en': 'Oncology & System-Level Regulation',
+            'icon': 'fas fa-microscope',
+            'axes_ids': [37, 38, 39],
+            'description': 'ชะตาของเซลล์มะเร็ง สภาพแวดล้อมรอบเนื้องอก และสมดุลการควบคุมจีโนม',
+            'matched_modules': [],
         },
     ]
 
@@ -637,11 +664,13 @@ def doctor_digital_twin(request):
                     triggers.append(f"{l['name']}: {l['value']} {l['unit']}")
                 elif sys['id'] == 'gut_ecosystem' and ('zonulin' in code or 'calprotectin' in code):
                     triggers.append(f"{l['name']}: {l['value']} {l['unit']}")
-                elif sys['id'] == 'liver_detox' and ('alt' in code or 'ast' in code or 'egfr' in code):
+                elif sys['id'] == 'liver_detox' and ('alt' in code or 'ast' in code):
                     triggers.append(f"{l['name']}: {l['value']} {l['unit']}")
                 elif sys['id'] == 'cellular_mitochondria' and ('ohdg' in code or 'dna' in code):
                     triggers.append(f"{l['name']}: {l['value']} {l['unit']}")
                 elif sys['id'] == 'cardiovascular' and ('tghdl' in code or 'endothelin' in code):
+                    triggers.append(f"{l['name']}: {l['value']} {l['unit']}")
+                elif sys['id'] == 'organ_reserve' and 'egfr' in code:
                     triggers.append(f"{l['name']}: {l['value']} {l['unit']}")
 
         if avg_score >= 75:
@@ -1676,21 +1705,22 @@ def patient_lab_save_view(request, patient_id):
     """
     patient = get_object_or_404(Patient, pk=patient_id)
     from intelligence.models import AgenticArtifact
+    from ai_service.axis_registry import axis_label
     
     # กำหนดนิยามตัวชี้วัดแล็บ เกณฑ์ Cutoff และแกนชีวภาพเป้าหมาย
     LAB_CONFIG = [
-        ('hscrp', 'hsCRP', 'mg/L', lambda v: v > 3.0, 'Axis 1: Systemic Inflammation'),
-        ('il6', 'IL-6', 'pg/mL', lambda v: v > 5.0, 'Axis 1: Systemic Inflammation'),
-        ('insulin', 'Fasting Insulin', 'uIU/mL', lambda v: v > 10.0, 'Axis 5: Glucose-Insulin'),
-        ('homair', 'HOMA-IR', 'Index', lambda v: v > 2.0, 'Axis 5: Glucose-Insulin'),
-        ('hba1c', 'HbA1c', '%', lambda v: v >= 5.7, 'Axis 5: Glucose-Insulin'),
-        ('tghdl', 'TG / HDL Ratio', 'Ratio', lambda v: v > 2.5, 'Axis 6: Lipid Lipotoxicity'),
-        ('zonulin', 'Zonulin', 'ng/mL', lambda v: v > 38.0, 'Axis 15: Gut Mucosal Barrier'),
-        ('calprotectin', 'Calprotectin', 'ug/g', lambda v: v > 50.0, 'Axis 15: Gut Mucosal Barrier'),
-        ('alt', 'ALT / AST', 'U/L', lambda v: v > 35.0, 'Axis 11: Hepatic Biotransformation'),
-        ('ohdg', '8-OHdG', 'ng/mg', lambda v: v > 5.0, 'Axis 9: DNA Damage & Repair'),
-        ('cortisol', 'Cortisol (Morning)', 'ug/dL', lambda v: not (10.0 <= v <= 20.0), 'Axis 26: HPA Axis Dynamics'),
-        ('egfr', 'eGFR', 'mL/min', lambda v: v < 90.0, 'Axis 33: Cardiorenal Synergies'),
+        ('hscrp', 'hsCRP', 'mg/L', lambda v: v > 3.0, axis_label(1)),
+        ('il6', 'IL-6', 'pg/mL', lambda v: v > 5.0, axis_label(1)),
+        ('insulin', 'Fasting Insulin', 'uIU/mL', lambda v: v > 10.0, axis_label(5)),
+        ('homair', 'HOMA-IR', 'Index', lambda v: v > 2.0, axis_label(5)),
+        ('hba1c', 'HbA1c', '%', lambda v: v >= 5.7, axis_label(5)),
+        ('tghdl', 'TG / HDL Ratio', 'Ratio', lambda v: v > 2.5, axis_label(6)),
+        ('zonulin', 'Zonulin', 'ng/mL', lambda v: v > 38.0, axis_label(18)),
+        ('calprotectin', 'Calprotectin', 'ug/g', lambda v: v > 50.0, axis_label(18)),
+        ('alt', 'ALT / AST', 'U/L', lambda v: v > 35.0, axis_label(15)),
+        ('ohdg', '8-OHdG', 'ng/mg', lambda v: v > 5.0, axis_label(9)),
+        ('cortisol', 'Cortisol (Morning)', 'ug/dL', lambda v: not (10.0 <= v <= 20.0), axis_label(33)),
+        ('egfr', 'eGFR', 'mL/min', lambda v: v < 90.0, axis_label(35)),
     ]
     
     extracted_biomarkers = {}

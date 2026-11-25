@@ -86,7 +86,7 @@
                 },
                 {
                     "axis_id": 3,
-                    "name": "Pathogen Defense",
+                    "name": "Pathogen Defense (Host Defense)",
                     "sub_axes": {
                         "A": {
                             "name": "Antiviral Defense",
@@ -153,7 +153,7 @@
                 },
                 {
                     "axis_id": 4,
-                    "name": "Post‑Infectious Persistence",
+                    "name": "Post-Infectious Persistence",
                     "sub_axes": {
                         "A": {
                             "name": "Immune Scar / Chronic Low‑Grade Activation",
@@ -521,7 +521,7 @@
                 },
                 {
                     "axis_id": 12,
-                    "name": "Epigenetic Regulation",
+                    "name": "Epigenetic-Gene Regulation",
                     "sub_axes": {
                         "A": {
                             "name": "DNA Methylation Programs",
@@ -683,7 +683,7 @@
         },
         {
             "domain_id": 4,
-            "title": "Detoxification & Cellular Clearance",
+            "title": "Detoxification & Cellular clearance",
             "axes": [
                 {
                     "axis_id": 15,
@@ -1547,7 +1547,7 @@
             "axes": [
                 {
                     "axis_id": 31,
-                    "name": "Female Hormone Network",
+                    "name": "Female Hormone",
                     "sub_axes": {
                         "A": {
                             "name": "Estrogen Signaling",
@@ -1587,7 +1587,7 @@
                 },
                 {
                     "axis_id": 32,
-                    "name": "Male Androgen Network",
+                    "name": "Male Androgen",
                     "sub_axes": {
                         "A": {
                             "name": "Testosterone Tone",
@@ -1624,7 +1624,7 @@
                 },
                 {
                     "axis_id": 33,
-                    "name": "Thyroid–Adrenal–Growth Axis",
+                    "name": "Thyroid–Adrenal–Growth",
                     "sub_axes": {
                         "A": {
                             "name": "Thyroid Metabolic Control",
@@ -1695,11 +1695,11 @@
         },
         {
             "domain_id": 10,
-            "title": "Neurological Regulation",
+            "title": "Neurological",
             "axes": [
                 {
                     "axis_id": 34,
-                    "name": "Neuro–Sleep–Stress–Brain Clearance",
+                    "name": "Neuro–Sleep–Stress–Brain Clearance (Meta-Axis)",
                     "sub_axes": {
                         "A": {
                             "name": "Neuroinflammation",
@@ -1747,7 +1747,7 @@
             "axes": [
                 {
                     "axis_id": 35,
-                    "name": "Organ Resilience & Functional Reserve",
+                    "name": "Organ Resilience & Functional Reserve (Organ Meta-Axis)",
                     "sub_axes": {
                         "A": {
                             "name": "Visceral Organ Reserve",

@@ -5,25 +5,27 @@
 ยังไม่มีกฎให้คะแนนที่แพทย์อนุมัติ ห้ามนำความสัมพันธ์ในไฟล์นี้ไปสร้างคะแนนหรือจัดอันดับความรุนแรง
 """
 
-REGISTRY_VERSION = "tspi-core-registry-2026-09-30"
+REGISTRY_VERSION = "tspi-axes-pdf-master-2026-11-25"
 
+# ชื่อตาม "39_axes_verified_PDF_master.xlsx" ที่แพทย์ส่งมา 2026-11-25 (ยึด PDF ต้นฉบับ "39 แกน 12 โดเมน")
+# แก้ชื่อหรือย้ายเลขแกนต้องได้รับอนุมัติจากแพทย์ เพราะคะแนนที่บันทึกไว้อ้างความหมายตามเลขแกน
 OFFICIAL_39_AXES = {
     1: "Systemic Inflammatory Load",
     2: "Immune Homeostasis",
-    3: "Pathogen Defense",
+    3: "Pathogen Defense (Host Defense)",
     4: "Post-Infectious Persistence",
     5: "Glucose–Insulin Regulation",
     6: "Lipid–Lipotoxicity",
     7: "Nutrient Sensing (AMPK–mTOR)",
     8: "Mitochondrial Network",
-    9: "Oxidative Stress & Redox Balance",
+    9: "Oxidative Stress",
     10: "Proteostasis–Autophagy–Lysosome",
     11: "DNA Repair & Genomic Stability",
     12: "Epigenetic-Gene Regulation",
     13: "Longevity Signaling (SIRT–FOXO–IGF)",
     14: "Senescence & SASP",
-    15: "Detoxification Capacity",
-    16: "Digestive–Absorptive Function",
+    15: "Detoxification & Cellular Defense",
+    16: "Digestive–Absorptive",
     17: "Microbiome Ecology",
     18: "Gut Barrier & Mucosal Integrity",
     19: "Colon Biofilm & Mucosal Burden",
@@ -31,22 +33,53 @@ OFFICIAL_39_AXES = {
     21: "Vascular Remodeling & Microcirculation",
     22: "Thrombosis–Hemostasis",
     23: "Hemodynamics & Arterial Elasticity",
-    24: "Wound Healing",
+    24: "Wound Healing (Internal + External)",
     25: "Fibrosis & ECM Remodeling",
     26: "Stem Cell & Hematopoiesis",
-    27: "Glycation / Carbonyl Stress",
+    27: "Glycation / Carbonyl Stress (AGE)",
     28: "Muscle Protein Turnover",
     29: "Bone Remodeling",
     30: "Connective Tissue Integrity",
-    31: "Female Hormone Network",
+    31: "Female Hormone",
     32: "Male Androgen",
     33: "Thyroid–Adrenal–Growth",
-    34: "Neuro–Sleep–Stress–Brain Clearance",
-    35: "Visceral Organ Functional Reserve",
-    36: "Oncology",
+    34: "Neuro–Sleep–Stress–Brain Clearance (Meta-Axis)",
+    35: "Organ Resilience & Functional Reserve (Organ Meta-Axis)",
+    36: "Local Organ & Tissue Interface",
     37: "Oncologic Cell Fate",
     38: "Tumor Microenvironment & Metastatic Dynamics",
-    39: "Genomic Regulation Homeostasis"
+    39: "Genomic Regulation Homeostasis",
+}
+
+OFFICIAL_12_DOMAINS = {
+    1: "Immune–Infection Governance",
+    2: "Metabolic–Energy Core",
+    3: "Genomic Programming",
+    4: "Detoxification & Cellular clearance",
+    5: "Digestive–Gut Ecosystem",
+    6: "Vascular–Circulation",
+    7: "Repair–Regeneration",
+    8: "Musculoskeletal & Structural Integrity",
+    9: "Endocrine Network",
+    10: "Neurological",
+    11: "Organ Axis",
+    12: "Oncology & System-Level Regulation",
+}
+
+# แกนแรกและแกนสุดท้ายของแต่ละโดเมน
+DOMAIN_AXIS_RANGES = {
+    1: (1, 4),
+    2: (5, 10),
+    3: (11, 14),
+    4: (15, 15),
+    5: (16, 19),
+    6: (20, 23),
+    7: (24, 27),
+    8: (28, 30),
+    9: (31, 33),
+    10: (34, 34),
+    11: (35, 36),
+    12: (37, 39),
 }
 
 # แกนที่อาการอย่างเดียวยังสรุปไม่ได้ ต้องมีการตรวจวัดโดยตรง
@@ -145,3 +178,19 @@ def canonical_name(axis_id: int) -> str:
 
 def axis_code(axis_id: int) -> str:
     return f"A{int(axis_id)}"
+
+
+def axis_label(axis_id: int) -> str:
+    return f"Axis {int(axis_id)}: {canonical_name(axis_id)}"
+
+
+def domain_of(axis_id: int) -> int:
+    for domain_id, (first, last) in DOMAIN_AXIS_RANGES.items():
+        if first <= int(axis_id) <= last:
+            return domain_id
+    raise KeyError(axis_id)
+
+
+def domain_axes(domain_id: int) -> list:
+    first, last = DOMAIN_AXIS_RANGES[int(domain_id)]
+    return list(range(first, last + 1))

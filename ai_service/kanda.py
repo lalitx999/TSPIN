@@ -9,8 +9,8 @@ import re
 from typing import Optional
 
 AI_NAME = "กานดา"
-# TODO(แพทย์): ยืนยันการสะกดชื่อคลินิก
-CLINIC_NAME = "I ergis health polyclinic ศูนย์สุขภาพ ดร.ภัทร์"
+# ใช้ชื่อภาษาไทยไปก่อน ชื่อภาษาอังกฤษในฟีดแบ็ก ("I ergis health polyclinic") น่าจะสะกดผิด รอแพทย์ยืนยัน
+CLINIC_NAME = "ศูนย์สุขภาพ ดร.ภัทร์"
 CARE_TOKEN = "[CARE_OPTIONS]"
 CARE_MARKER = "ท่านสามารถเข้ามาพบแพทย์ที่"
 AXIS_MARKER = "ผลจับคู่หลักฐานกับ 39 แกน (ยังไม่ให้คะแนน)"

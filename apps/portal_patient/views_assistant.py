@@ -270,7 +270,9 @@ def assistant_send_api(request: HttpRequest, thread_id: int) -> JsonResponse:
     if red_flag:
         # ไม่ขึ้นกับงบ AI: ฉุกเฉินต้องตอบได้เสมอ
         staff_alerted = _flag_emergency(request, current_patient, display_text)
-        data = {'answer': red_flags.message(red_flag, staff_alerted=staff_alerted), 'kind': 'emergency', 'sources': []}
+        language = red_flags.reply_language(display_text, getattr(request, 'LANGUAGE_CODE', 'th'))
+        data = {'answer': red_flags.message(red_flag, staff_alerted=staff_alerted, language=language),
+                'title': red_flags.title(red_flag, language), 'kind': 'emergency', 'sources': []}
         allowed, budget_msg = True, ''
     else:
         provider = settings.AI_SOAP_PROVIDER
@@ -279,7 +281,8 @@ def assistant_send_api(request: HttpRequest, thread_id: int) -> JsonResponse:
     if allowed and not red_flag:
         patient_ctx = services_intake.build_anonymous_patient_context(current_patient)
         payload = {'messages': history, 'display_name': getattr(current_patient, 'first_name', '') or '',
-                   'care_can_request': bool(current_patient)}
+                   'care_can_request': bool(current_patient),
+                   'ui_language': getattr(request, 'LANGUAGE_CODE', 'th') or 'th'}
         if patient_ctx:
             payload['patient_context'] = patient_ctx
         if images_b64:

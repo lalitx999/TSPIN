@@ -249,7 +249,7 @@ def guest_assistant_api(request):
     try:
         body = _json.loads(request.body.decode('utf-8') or '{}')
     except (ValueError, UnicodeDecodeError):
-        return JsonResponse({'error': 'รูปแบบข้อมูลไม่ถูกต้อง'}, status=400)
+        return JsonResponse({'error': str(_('รูปแบบข้อมูลไม่ถูกต้อง'))}, status=400)
 
     raw = body.get('messages') if isinstance(body.get('messages'), list) else []
     history = [
@@ -258,8 +258,10 @@ def guest_assistant_api(request):
         if isinstance(m, dict) and m.get('role') in ('user', 'assistant') and str(m.get('content', '')).strip()
     ]
     if not history or history[-1]['role'] != 'user':
-        return JsonResponse({'error': 'กรุณาพิมพ์คำถาม'}, status=400)
+        return JsonResponse({'error': str(_('กรุณาพิมพ์คำถาม'))}, status=400)
 
+    ui_language = getattr(request, 'LANGUAGE_CODE', 'th') or 'th'
+    language = red_flags.reply_language(history[-1]['content'], ui_language)
     today = timezone.localdate().strftime('%Y%m%d')
     ip_key = f"guest_asst_{get_client_ip(request)}_{today}"
     total_key = f"guest_asst_total_{today}"
@@ -270,7 +272,8 @@ def guest_assistant_api(request):
     red_flag = red_flags.detect(history[-1]['content'], [m['content'] for m in history[:-1] if m['role'] == 'user'])
     if red_flag:
         return JsonResponse({
-            'answer': red_flags.message(red_flag),
+            'answer': red_flags.message(red_flag, language=language),
+            'title': red_flags.title(red_flag, language),
             'kind': 'emergency',
             'sources': [],
             'remaining': max(0, GUEST_DAILY_LIMIT_PER_IP - used_ip),
@@ -279,7 +282,7 @@ def guest_assistant_api(request):
 
     if used_ip >= GUEST_DAILY_LIMIT_PER_IP or used_total >= GUEST_DAILY_LIMIT_TOTAL:
         return JsonResponse({
-            'error': 'ครบสิทธิ์ทดลองคุยฟรี 5 ครั้งแล้ว กรุณาเข้าสู่ระบบหรือลงทะเบียนผู้ป่วย เพื่อคุยต่อไม่จำกัดและส่งรูป/เสียงได้',
+            'error': str(_('ครบสิทธิ์ทดลองคุยฟรี 5 ครั้งแล้ว กรุณาเข้าสู่ระบบหรือลงทะเบียนผู้ป่วย เพื่อคุยต่อไม่จำกัดและส่งรูป/เสียงได้')),
             'limited': True,
             'login_required': True,
             'remaining': 0,
@@ -301,7 +304,7 @@ def guest_assistant_api(request):
     try:
         resp = httpx.post(
             f"{dj_settings.AI_SERVICE_URL}/api/ai/assistant/chat",
-            json={'messages': history},
+            json={'messages': history, 'ui_language': ui_language},
             headers={'X-Internal-Token': dj_settings.INTERNAL_API_TOKEN},
             timeout=45.0,
         )
@@ -311,7 +314,9 @@ def guest_assistant_api(request):
     if any((data.get('usage') or {}).values()):
         ai_budget.record_usage(data.get('provider') or provider, data.get('model', ''), data['usage'], 'guest_assistant')
     return JsonResponse({
-        'answer': data.get('answer') or 'ขออภัยค่ะ ระบบผู้ช่วยไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่ภายหลัง',
+        'answer': data.get('answer') or (
+            'Sorry, the assistant is temporarily unavailable. Please try again later.' if language == 'en'
+            else 'ขออภัยค่ะ ระบบผู้ช่วยไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่ภายหลัง'),
         'kind': data.get('kind', 'unavailable'),
         'sources': data.get('sources', []),
         'remaining': remaining,

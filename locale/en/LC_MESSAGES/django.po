@@ -3716,3 +3716,19 @@ msgstr "Kanda has received your request"
 
 msgid "ทีมแพทย์จะติดต่อกลับโดยเร็วที่สุด หากอาการแย่ลงกรุณาโทร 1669 ทันที"
 msgstr "The medical team will contact you as soon as possible. If symptoms worsen, call 1669 immediately."
+
+#: templates/core/assistant.html
+msgid "อธิบายให้เข้าใจง่ายกว่านี้หน่อย"
+msgstr "Please explain this more simply"
+
+#: apps/core/views.py
+msgid "รูปแบบข้อมูลไม่ถูกต้อง"
+msgstr "Invalid request format"
+
+#: apps/core/views.py
+msgid "กรุณาพิมพ์คำถาม"
+msgstr "Please type a question"
+
+#: apps/core/views.py
+msgid "ครบสิทธิ์ทดลองคุยฟรี 5 ครั้งแล้ว กรุณาเข้าสู่ระบบหรือลงทะเบียนผู้ป่วย เพื่อคุยต่อไม่จำกัดและส่งรูป/เสียงได้"
+msgstr "You have used all 5 free chats. Please log in or register as a patient to keep chatting without limits and send photos or voice messages."

@@ -2,22 +2,28 @@
    Shared helpers for TSPI AI Chat (/ai/ & /patient/assistant/)
    ========================================================================== */
 window.TspiAssistantUtils = (function () {
-    const GENERAL_HEADING = 'ข้อมูลทั่วไปเพิ่มเติม';
-    const CARE_MARKER = 'ท่านสามารถเข้ามาพบแพทย์ที่';
-    const AXIS_MARKER = 'ผลจับคู่หลักฐานกับ 39 แกน (ยังไม่ให้คะแนน)';
+    // หัวข้อไทยและอังกฤษต้องตรงกับ ai_service/kanda.py และ ASSISTANT_GENERAL_HEADING(_EN) ใน main.py
+    const GENERAL_HEADINGS = ['ข้อมูลทั่วไปเพิ่มเติม', 'General information'];
+    const CARE_MARKERS = ['ท่านสามารถเข้ามาพบแพทย์ที่', 'You are welcome to see a doctor at'];
+    const AXIS_MARKERS = ['ผลจับคู่หลักฐานกับ 39 แกน (ยังไม่ให้คะแนน)', 'Evidence mapped to the 39 axes (not scored)'];
+
+    function firstIndex(text, markers) {
+        const hits = markers.map((mk) => text.indexOf(mk)).filter((at) => at >= 0);
+        return hits.length ? Math.min(...hits) : -1;
+    }
 
     function parseParts(m) {
         const full = (m && m.content ? String(m.content) : '').replace(/\*\*/g, '').trim();
-        const careAt = full.indexOf(CARE_MARKER);
+        const careAt = firstIndex(full, CARE_MARKERS);
         const care = careAt >= 0 ? full.slice(careAt).trim() : '';
         const beforeCare = careAt >= 0 ? full.slice(0, careAt).trim() : full;
-        const axisAt = beforeCare.indexOf(AXIS_MARKER);
+        const axisAt = firstIndex(beforeCare, AXIS_MARKERS);
         const axes = axisAt >= 0 ? beforeCare.slice(axisAt).trim() : '';
         const text = axisAt >= 0 ? beforeCare.slice(0, axisAt).trim() : beforeCare;
         if (m && m.kind === 'general') {
-            return { clinic: '', general: text.replace(/ข้อมูลทั่วไปเพิ่มเติม[^:\n]*:\s*/, '').trim(), axes, care };
+            return { clinic: '', general: text.replace(/(?:ข้อมูลทั่วไปเพิ่มเติม|General information)[^:\n]*:\s*/, '').trim(), axes, care };
         }
-        const at = text.indexOf(GENERAL_HEADING);
+        const at = firstIndex(text, GENERAL_HEADINGS);
         if (at < 0) return { clinic: text, general: '', axes, care };
         return {
             clinic: text.slice(0, at).trim(),
@@ -66,11 +72,11 @@ window.TspiAssistantUtils = (function () {
         return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
     }
 
-    function createSpeechRecognizer(onText, onState) {
+    function createSpeechRecognizer(onText, onState, lang) {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         if (!SR) return null;
         const rec = new SR();
-        rec.lang = 'th-TH';
+        rec.lang = lang || 'th-TH';
         rec.interimResults = true;
         rec.continuous = false;
         let finalBuf = '';
@@ -84,7 +90,8 @@ window.TspiAssistantUtils = (function () {
             }
             onText((finalBuf + interim).trim(), !!finalBuf);
         };
-        rec.onerror = (ev) => { onState(false, ev.error === 'not-allowed' ? 'กรุณาอนุญาตการใช้ไมโครโฟนในเบราว์เซอร์' : ''); };
+        const deniedMsg = (lang || '').startsWith('en') ? 'Please allow microphone access in your browser.' : 'กรุณาอนุญาตการใช้ไมโครโฟนในเบราว์เซอร์';
+        rec.onerror = (ev) => { onState(false, ev.error === 'not-allowed' ? deniedMsg : ''); };
         rec.onend = () => { onState(false, ''); };
         return rec;
     }

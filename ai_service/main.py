@@ -1076,6 +1076,13 @@ ASSISTANT_REFUSAL = (
     "ขออภัยค่ะ ผู้ช่วยนี้ตอบได้เฉพาะเรื่อง" + ASSISTANT_SCOPE_TEXT +
     " ลองถามเรื่องโรค อาการ หรือการรักษาที่สนใจ หรือทักเจ้าหน้าที่ทาง LINE ได้เลยค่ะ"
 )
+ASSISTANT_GENERAL_HEADING_EN = "General information (from AI, not clinic documents):"
+ASSISTANT_REFUSAL_EN = (
+    "Sorry, Kanda can only help with health, illness, treatment, the 39 biological axes, and the clinic's products "
+    "and services. Try asking about a condition, a symptom or a treatment, or message our staff on LINE."
+)
+ASSISTANT_UNAVAILABLE = "ขออภัยค่ะ ระบบผู้ช่วยไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่ภายหลัง หรือทักเจ้าหน้าที่ทาง LINE"
+ASSISTANT_UNAVAILABLE_EN = "Sorry, the assistant is temporarily unavailable. Please try again later or message our staff on LINE."
 ASSISTANT_SYSTEM_PROMPT = (
     kanda.PERSONA_RULES + "\n" + axis_evidence.PROMPT_RULE + "\nตอบเป็นภาษาไทย สุภาพ อบอุ่น เข้าใจง่าย ไม่เกิน 8 ประโยค ไม่นับคำปิดท้ายที่ระบบเติมให้\n"
     "กฎที่ห้ามละเมิด:\n"
@@ -1196,6 +1203,7 @@ class AssistantChatRequest(BaseModel):
     staff_alerted: bool = Field(default=False, description="Django ส่งเคสนี้เข้าคิวด่วนของทีมแพทย์แล้วหรือไม่")
     display_name: Optional[str] = Field(default="", description="ชื่อเรียกในคำปิดท้าย ไม่ถูกส่งให้ LLM")
     care_can_request: bool = Field(default=False, description="ช่องทางนี้ส่งคำขอพบแพทย์เข้าคิวได้จริงหรือไม่")
+    ui_language: str = Field(default="th", description="ภาษาของหน้าเว็บ (th/en) ใช้เมื่อแยกภาษาจากข้อความไม่ได้")
 
 
 def _context_for_evidence(context: List[Dict[str, str]], axis_result: axis_evidence.AxisAssessment) -> List[Dict[str, str]]:
@@ -1210,18 +1218,27 @@ def _drop_dangling_citations(text: str, source_count: int) -> str:
     return re.sub(r'\s*\[(\d+)\]', lambda m: m.group(0) if 1 <= int(m.group(1)) <= source_count else '', text)
 
 
-def _with_axis_block(text: str, axis_result: axis_evidence.AxisAssessment) -> str:
+def _with_axis_block(text: str, axis_result: axis_evidence.AxisAssessment, language: str = 'th') -> str:
     """ใช้เลขแกนจากกฎเท่านั้น และตัดบรรทัดที่ LLM เดาแกนเองออก"""
-    answer = _strip_leaked_tokens(axis_result.clean_answer(text))
-    block = axis_result.render()
+    answer = _strip_leaked_tokens(axis_result.clean_answer(text, language))
+    block = axis_result.render(language)
     return f"{answer}\n\n{block}" if block else answer
 
 
-def _with_care_closing(text: str, wants_care: bool, display_name: Optional[str], can_request: bool) -> str:
+def _with_care_closing(text: str, wants_care: bool, display_name: Optional[str], can_request: bool,
+                       language: str = 'th') -> str:
     """เติมคำปิดท้ายหลังผ่านตัวกรองแล้ว เพื่อไม่ให้ชื่อคนไข้เข้า LLM หรือถูกกรองเป็นคำวินิจฉัย"""
     if not wants_care:
         return text
-    return f"{text}\n\n{kanda.care_closing(display_name, can_request=can_request)}"
+    return f"{text}\n\n{kanda.care_closing(display_name, can_request=can_request, language=language)}"
+
+
+def _assistant_system_prompt(language: str) -> str:
+    if language != 'en':
+        return ASSISTANT_SYSTEM_PROMPT
+    # กติกาความปลอดภัยทั้งหมดเหมือนฉบับไทย เปลี่ยนแค่ภาษาที่ตอบและหัวข้อความรู้ทั่วไป
+    return (ASSISTANT_SYSTEM_PROMPT.replace(ASSISTANT_GENERAL_HEADING, ASSISTANT_GENERAL_HEADING_EN)
+            .replace("ตอบเป็นภาษาไทย", "ตอบเป็นภาษาอังกฤษ") + "\n" + kanda.ENGLISH_RULES)
 
 
 @app.post("/api/ai/assistant/chat")
@@ -1239,10 +1256,11 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     question = TextDeidentifier.sanitize(raw_question)["sanitized_text"][:2000]
 
     # ตรวจจากข้อความดิบ เพราะตัวลบข้อมูลระบุตัวตนอาจแก้คำในประโยคอาการได้
+    language = red_flags.reply_language(history[-1].content, req.ui_language)
     red_flag = red_flags.detect(raw_question, [m.content for m in history[:-1] if m.role == 'user'])
     if red_flag:
-        return {"answer": red_flags.message(red_flag, staff_alerted=req.staff_alerted), "kind": "emergency",
-                "red_flag": red_flag.rule_id, "sources": [], "usage": {}}
+        return {"answer": red_flags.message(red_flag, staff_alerted=req.staff_alerted, language=language),
+                "kind": "emergency", "red_flag": red_flag.rule_id, "sources": [], "usage": {}, "language": language}
 
     sent_images: List[Dict[str, Any]] = []
     for item in (req.images_base64 or [])[:3]:
@@ -1260,7 +1278,7 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     knowledge = "\n\n".join(f"[{i + 1}] {c['title']}\n{c['text']}" for i, c in enumerate(context)) \
         or "(ไม่พบเอกสารของคลินิกที่ตรงกับคำถามนี้)"
     patient_block = axis_result.prompt_block() + _format_patient_context_block(req.patient_context)
-    system_prompt = ASSISTANT_SYSTEM_PROMPT
+    system_prompt = _assistant_system_prompt(language)
     if sent_images:
         system_prompt += (
             "\n6. ผู้ใช้ได้แนบรูปภาพมาด้วย ให้อธิบายสิ่งที่สังเกตเห็นเป็นข้อมูลเบื้องต้นและซักถามอาการประกอบ "
@@ -1280,20 +1298,22 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     answer = (res.get("content") or "").strip() if res.get("success") else ""
     sources = _patient_friendly_sources(context)
     if not answer:
-        return {"answer": "ขออภัยค่ะ ระบบผู้ช่วยไม่พร้อมใช้งานชั่วคราว กรุณาลองใหม่ภายหลัง หรือทักเจ้าหน้าที่ทาง LINE",
-                "kind": "unavailable", "sources": sources, **meta}
+        return {"answer": ASSISTANT_UNAVAILABLE_EN if language == 'en' else ASSISTANT_UNAVAILABLE,
+                "kind": "unavailable", "sources": sources, "language": language, **meta}
     if ASSISTANT_OUT_OF_SCOPE_TOKEN in answer[:40]:
-        return {"answer": ASSISTANT_REFUSAL, "kind": "out_of_scope", "sources": [], **meta}
+        return {"answer": ASSISTANT_REFUSAL_EN if language == 'en' else ASSISTANT_REFUSAL,
+                "kind": "out_of_scope", "sources": [], "language": language, **meta}
     wants_care = kanda.wants_care_offer(answer)
-    checked = line_chat_safety(kanda.strip_care(answer), patient_texts=[m.content for m in history if m.role == 'user'])
+    checked = line_chat_safety(kanda.strip_care(answer), patient_texts=[m.content for m in history if m.role == 'user'],
+                               language=language)
     wants_care = (wants_care and checked["blocked"] != "dosage") or checked["blocked"] == "diagnosis"
     wants_care = axis_result.resolve_care(wants_care)
     cited_text = _drop_dangling_citations(checked["text"], len(sources))
-    final = _with_care_closing(_with_axis_block(cited_text, axis_result), wants_care, req.display_name,
-                               req.care_can_request)
+    final = _with_care_closing(_with_axis_block(cited_text, axis_result, language), wants_care, req.display_name,
+                               req.care_can_request, language)
     # answer = มีเอกสารคลินิกรองรับ, general = ความรู้ทั่วไปจาก AI ล้วน
     return {"answer": final, "kind": "answer" if sources else "general", "sources": sources, "care_options": wants_care,
-            "blocked": checked["blocked"], **meta}
+            "blocked": checked["blocked"], "language": language, **meta}
 
 
 # ==============================================================================
@@ -1343,9 +1363,13 @@ _MARKDOWN_NOISE = re.compile(r"\*\*|__|^#+\s*", re.MULTILINE)
 
 
 LINE_CHAT_DIAGNOSIS_REPLY = kanda.DEFINITE_REPLY
+LINE_CHAT_MEDICATION_REPLY_EN = (
+    "Kanda cannot give advice about medicines or doses. Please ask a doctor or pharmacist. "
+    "The clinic's medical team will see this message, so feel free to tell me more about your symptoms."
+)
 
 
-def line_chat_safety(answer: str, patient_texts: Optional[List[str]] = None) -> Dict[str, Any]:
+def line_chat_safety(answer: str, patient_texts: Optional[List[str]] = None, language: str = 'th') -> Dict[str, Any]:
     """
     ตรวจคำตอบก่อนส่งถึงผู้ป่วย:
     - หลุดขนาดยาที่ AI เสนอเอง -> ใช้ข้อความปลอดภัยแทนทั้งคำตอบ
@@ -1356,9 +1380,11 @@ def line_chat_safety(answer: str, patient_texts: Optional[List[str]] = None) -> 
     patient_dosages = {m.group(0).strip().lower() for m in _DOSAGE_PATTERN.finditer(patient_blob)}
     for m in _DOSAGE_PATTERN.finditer(answer):
         if m.group(0).strip().lower() not in patient_dosages:
-            return {"text": LINE_CHAT_MEDICATION_REPLY, "blocked": "dosage"}
+            return {"text": LINE_CHAT_MEDICATION_REPLY_EN if language == 'en' else LINE_CHAT_MEDICATION_REPLY,
+                    "blocked": "dosage"}
     if kanda.has_definite_claim(answer):
-        return {"text": LINE_CHAT_DIAGNOSIS_REPLY, "blocked": "diagnosis"}
+        return {"text": kanda.DEFINITE_REPLY_EN if language == 'en' else LINE_CHAT_DIAGNOSIS_REPLY,
+                "blocked": "diagnosis"}
     return {"text": _MARKDOWN_NOISE.sub("", answer).strip(), "blocked": ""}
 
 

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from . import axis_registry as registry
-from .kanda import AXIS_MARKER
+from .kanda import AXIS_MARKER, AXIS_MARKER_EN
 from .red_flags import _is_negated
 
 ASSESSABLE = 'assessable'
@@ -22,6 +22,45 @@ STATUS_LABELS = {
     SUSPECTED: 'สงสัย',
     NOT_ASSESSABLE: 'ยังประเมินไม่ได้',
 }
+
+STATUS_LABELS_EN = {
+    ASSESSABLE: 'enough data to assess',
+    SUSPECTED: 'suspected',
+    NOT_ASSESSABLE: 'cannot assess yet',
+}
+
+# ข้อความไทยทุกชิ้นที่กฎในไฟล์นี้สร้างได้ แปลตอนแสดงผลภาษาอังกฤษ (เรียงยาวไปสั้นเพื่อไม่ให้แทนที่ซ้อนกัน)
+_EN_PHRASES = {
+    'ต้องให้แพทย์แปลผลหน่วยนี้': 'a doctor needs to interpret this unit',
+    'สูงกว่าเกณฑ์': 'above the threshold of',
+    'ต่ำกว่าเกณฑ์': 'below the threshold of',
+    'อยู่ในเกณฑ์': 'within range',
+    'อยู่ช่วง': 'in the range',
+    'อาการอ่อนเพลีย': 'fatigue',
+    'อาการท้องผูก': 'constipation',
+    'อาการท้องอืดหรือการขับถ่ายเปลี่ยน': 'bloating or a change in bowel habits',
+    'ปัญหาการนอนหรือความเครียด': 'sleep problems or stress',
+    'อาการปวดข้อหรือกล้ามเนื้อ': 'joint or muscle pain',
+    'อาการปวดกระดูก': 'bone pain',
+    'การตรวจการทำงานของไมโทคอนเดรียโดยตรง': 'a direct test of mitochondrial function',
+    'การตรวจอุจจาระหรือการตรวจการย่อยและดูดซึม': 'a stool test or a digestion and absorption test',
+    'การตรวจจุลินทรีย์ในอุจจาระ เช่น 16S rRNA': 'a stool microbiome test such as 16S rRNA',
+    'การส่องกล้องลำไส้ใหญ่หรือตรวจอุจจาระ': 'a colonoscopy or stool test',
+    'AGE หรือ fructosamine': 'AGE or fructosamine',
+    'การตรวจวัดการสร้างและสลายโปรตีนกล้ามเนื้อโดยตรง': 'a direct measurement of muscle protein turnover',
+    'ALP หรือภาพถ่ายทางรังสีของกระดูก': 'ALP or a bone X-ray',
+    'หลักฐานโดยตรงของเอ็นหรือเนื้อเยื่อเกี่ยวพัน': 'direct evidence about tendons or connective tissue',
+    'ผลตรวจไทรอยด์หรือต่อมหมวกไต และกฎประเมินที่แพทย์อนุมัติ':
+        'thyroid or adrenal test results, and an assessment rule approved by the doctor',
+    'การประเมินการนอนหรือระบบประสาทโดยตรง': 'a direct sleep or nervous system assessment',
+}
+
+
+def _to_english(text: str) -> str:
+    for thai in sorted(_EN_PHRASES, key=len, reverse=True):
+        text = text.replace(thai, _EN_PHRASES[thai])
+    return text
+
 
 PROMPT_RULE = (
     "ถ้ามี <หลักฐานแกน> ระบบจะแสดงเลขแกน สถานะ และสิ่งที่ยังขาดให้ผู้ป่วยเอง ห้ามเอ่ยเลขหรือชื่อแกนในคำตอบ "
@@ -54,7 +93,7 @@ _LABS: Tuple[Lab, ...] = (
 )
 _LAB_VALUE = {
     lab.key: re.compile(
-        rf'(?<![a-z0-9/])(?:{lab.pattern})(?![a-z0-9/])\s*(?:=|:|คือ|ได้|เท่ากับ|ประมาณ|\s)*'
+        rf'(?<![a-z0-9/])(?:{lab.pattern})(?![a-z0-9/])\s*(?:=|:|คือ|ได้|เท่ากับ|ประมาณ|\b(?:is|was|of|at|around|about)\b|\s)*'
         r'(\d+(?:[.,]\d+)?)\s*(mmol\s*/\s*l|mmol\s*/\s*mol|mg\s*/\s*dl|%)?',
         re.IGNORECASE,
     )
@@ -62,12 +101,15 @@ _LAB_VALUE = {
 }
 
 _SYMPTOMS = {
-    'symptom_fatigue': ('อ่อนเพลีย', 'เพลีย', 'เหนื่อยง่าย'),
-    'symptom_constipation': ('ท้องผูก', 'ถ่ายยาก'),
-    'symptom_gi': ('ท้องอืด', 'ท้องเฟ้อ', 'ถ่ายผิดปกติ', 'ถ่ายเหลว', 'ท้องเสีย'),
-    'symptom_sleep_stress': ('นอนไม่หลับ', 'หลับยาก', 'เครียด'),
-    'symptom_joint_pain': ('ปวดข้อ', 'ปวดกล้ามเนื้อ'),
-    'symptom_bone_pain': ('ปวดกระดูก',),
+    'symptom_fatigue': ('อ่อนเพลีย', 'เพลีย', 'เหนื่อยง่าย', 'fatigue', 'tired all the time', 'always tired',
+                        'exhausted'),
+    'symptom_constipation': ('ท้องผูก', 'ถ่ายยาก', 'constipation', 'constipated'),
+    'symptom_gi': ('ท้องอืด', 'ท้องเฟ้อ', 'ถ่ายผิดปกติ', 'ถ่ายเหลว', 'ท้องเสีย', 'bloating', 'bloated', 'diarrhea',
+                   'diarrhoea'),
+    'symptom_sleep_stress': ('นอนไม่หลับ', 'หลับยาก', 'เครียด', 'insomnia', "can't sleep", 'trouble sleeping',
+                             'stressed'),
+    'symptom_joint_pain': ('ปวดข้อ', 'ปวดกล้ามเนื้อ', 'joint pain', 'muscle pain', 'muscle aches'),
+    'symptom_bone_pain': ('ปวดกระดูก', 'bone pain'),
 }
 _SYMPTOM_LABELS = {
     'symptom_fatigue': 'อาการอ่อนเพลีย',
@@ -165,9 +207,17 @@ class AxisAssessment:
                 "ให้บอกว่าข้อมูลยังไม่พอและถามเพิ่ม 1 คำถาม\n") if self.nonspecific_only else ''
         return "<หลักฐานแกน>\n" + "\n".join(f"- {fact}" for fact in facts) + f"\n{note}</หลักฐานแกน>\n\n"
 
-    def render(self) -> str:
+    def render(self, language: str = 'th') -> str:
         if not self.findings:
             return ''
+        if language == 'en':
+            sections = [AXIS_MARKER_EN]
+            for item in self.findings:
+                sections.append(f"{item.code} {item.name}: {STATUS_LABELS_EN[item.status]}")
+                sections.append(f"- Evidence: {_to_english(', '.join(item.evidence))}")
+                if item.missing:
+                    sections.append(f"- Still needed: {_to_english(', '.join(item.missing))}")
+            return "\n".join(sections)
         sections = [AXIS_MARKER]
         for item in self.findings:
             sections.append(f"{item.code} {item.name}: {STATUS_LABELS[item.status]}")
@@ -176,7 +226,7 @@ class AxisAssessment:
                 sections.append(f"- ยังขาด: {', '.join(item.missing)}")
         return "\n".join(sections)
 
-    def clean_answer(self, text: str) -> str:
+    def clean_answer(self, text: str, language: str = 'th') -> str:
         """กันไม่ให้ LLM เดาเลขแกนเอง เมื่อระบบมีผลจับคู่แกนจากกฎแล้ว"""
         if not self.findings:
             return text
@@ -184,7 +234,10 @@ class AxisAssessment:
         cleaned = "\n".join(kept).strip()
         if not self.has_insulin_data:
             cleaned = _UNMEASURED_INSULIN_RESISTANCE.sub('', cleaned).strip()
-        return cleaned or 'กานดาสรุปหลักฐานจากข้อมูลที่ได้รับไว้ด้านล่างแล้วค่ะ'
+        if cleaned:
+            return cleaned
+        return ('Kanda has summarised the evidence from your information below.' if language == 'en'
+                else 'กานดาสรุปหลักฐานจากข้อมูลที่ได้รับไว้ด้านล่างแล้วค่ะ')
 
 
 def _number(raw: str) -> float:
@@ -242,7 +295,9 @@ def _symptoms(texts: Sequence[str]) -> List[str]:
     found = []
     for key, terms in _SYMPTOMS.items():
         for term in terms:
-            if any(not _is_negated(blob, m.start(), m.end()) for m in re.finditer(re.escape(term), blob)):
+            # คำอังกฤษต้องเป็นคำเต็ม เช่น "stressed" ไม่นับใน "distressed"
+            pattern = rf'(?<![a-z]){re.escape(term)}(?![a-z])' if re.search(r'[a-z]', term) else re.escape(term)
+            if any(not _is_negated(blob, m.start(), m.end()) for m in re.finditer(pattern, blob)):
                 found.append(key)
                 break
     return found

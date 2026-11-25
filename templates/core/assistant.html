@@ -14,6 +14,7 @@
 {% block footer %}{% endblock %}
 
 {% block content %}
+{% get_current_language as CUR_LANG %}
 <!-- แชทผู้ช่วย AI สำหรับผู้เยี่ยมชมทั่วไป (Gemini UI, จำกัด 5 ครั้ง/วัน ไม่เก็บข้อมูลบนเซิร์ฟเวอร์) -->
 <div class="ai-shell"
      x-data="guestChat()"
@@ -26,7 +27,7 @@
     <aside class="ai-side" aria-label="{% translate "แถบนำทางผู้ช่วย AI" %}">
         <a href="{% url 'core:home' %}" class="ai-brand">
             <span class="ai-spark"><i class="fas fa-star"></i></span>
-            <span>กานดา <span class="text-primary">AI</span></span>
+            <span>{% if CUR_LANG == 'en' %}Kanda{% else %}กานดา{% endif %} <span class="text-primary">AI</span></span>
         </a>
 
         <div class="ai-nav-group">
@@ -100,12 +101,13 @@
                     <i class="fas fa-bars"></i>
                 </button>
                 <button type="button" class="ai-model-btn" @click="newThread()">
-                    <span>กานดา</span>
+                    <span>{% if CUR_LANG == 'en' %}Kanda{% else %}กานดา{% endif %}</span>
                     <span class="sub" x-text="'{% filter escapejs %}{% translate "ฟรี " %}{% endfilter %}' + remaining + '/' + limit"></span>
                 </button>
             </div>
 
             <div class="d-flex align-items-center gap-2">
+                {% include 'layouts/_lang_switch.html' %}
                 <button type="button" class="ai-circle-btn" @click="newThread()" title="{% translate "แชทใหม่" %}" aria-label="{% translate "แชทใหม่" %}">
                     <i class="fas fa-edit"></i>
                 </button>
@@ -215,7 +217,7 @@
                                     <template x-if="i === messages.length - 1 && !sending && m.kind !== 'out_of_scope'">
                                         <div class="d-flex flex-wrap gap-2">
                                             <button type="button" class="btn btn-sm btn-outline-secondary rounded-pill"
-                                                    x-show="!isLimited()" @click="ask('อธิบายให้เข้าใจง่ายกว่านี้หน่อย')">
+                                                    x-show="!isLimited()" @click="ask('{% filter escapejs %}{% translate "อธิบายให้เข้าใจง่ายกว่านี้หน่อย" %}{% endfilter %}')">
                                                 {% translate "อธิบายง่ายขึ้น" %}
                                             </button>
                                             <a href="{% url 'portal_patient:onboarding' %}" class="btn btn-sm btn-primary rounded-pill">
@@ -269,7 +271,7 @@
                                       :disabled="sending"></textarea>
                             <button type="button" class="ai-tool-btn" x-show="speechSupported"
                                     :class="{ 'recording': listening }" @click="toggleMic()"
-                                    title="{% translate "พูดด้วยเสียงภาษาไทย" %}">
+                                    title="{% if CUR_LANG == 'en' %}Speak in English{% else %}พูดด้วยเสียงภาษาไทย{% endif %}">
                                 <i class="fas" :class="listening ? 'fa-stop' : 'fa-microphone'"></i>
                             </button>
                             <button type="submit" class="ai-send-btn" :disabled="sending || !draft.trim()" aria-label="{% translate "ส่งคำถาม" %}">
@@ -396,7 +398,8 @@ function guestChat() {
                 (isOn, errMsg) => {
                     this.listening = isOn;
                     if (errMsg) this.error = errMsg;
-                }
+                },
+                '{% if CUR_LANG == "en" %}en-US{% else %}th-TH{% endif %}'
             );
             if (this.recognizer) this.recognizer.start();
         },

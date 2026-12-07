@@ -12,6 +12,32 @@ from .config import config
 
 logger = logging.getLogger("tspi.soap")
 
+SOAP_KEYS = ("subjective", "objective", "assessment", "plan")
+
+
+def soap_field_text(value: Any) -> str:
+    """
+    แปลงค่าช่อง SOAP ที่โมเดลตอบมาให้เป็นข้อความเสมอ
+    โมเดลในเครื่อง (เช่น qwen) บางครั้งตอบเป็นรายการ ["...", "..."] หรือ object แทนข้อความ
+    """
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, (list, tuple)):
+        parts = [soap_field_text(v) for v in value]
+        return "\n".join(f"- {p}" if len(value) > 1 and not p.startswith(("-", "•")) else p for p in parts if p)
+    if isinstance(value, dict):
+        return "\n".join(f"{k}: {soap_field_text(v)}" for k, v in value.items() if soap_field_text(v))
+    return str(value).strip()
+
+
+def normalize_soap(raw: Any) -> Dict[str, str]:
+    """คืน dict 4 ช่อง (S/O/A/P) ที่เป็นข้อความทุกช่อง ไม่ว่าโมเดลจะตอบรูปแบบใด"""
+    source = raw if isinstance(raw, dict) else {}
+    lowered = {str(k).strip().lower(): v for k, v in source.items()}
+    return {key: soap_field_text(lowered.get(key)) for key in SOAP_KEYS}
+
 
 class SOAPStructurer:
     """Transforms raw patient multimodal intakes into medical SOAP records."""
@@ -96,7 +122,9 @@ class SOAPStructurer:
             }
 
         try:
-            parsed_soap = json.loads(content)
+            parsed_soap = normalize_soap(json.loads(content))
+            if not any(parsed_soap.values()):
+                raise ValueError("SOAP JSON has no usable fields")
             return {
                 "success": True,
                 "is_fallback": False,

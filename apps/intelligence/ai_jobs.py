@@ -215,8 +215,12 @@ def clean_axes_result(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     rationales = {}
     if isinstance(data.get('rationales'), dict):
         for key, text in data['rationales'].items():
-            if str(key).isdigit() and 1 <= int(key) <= 39 and isinstance(text, str):
-                rationales[str(int(key))] = text[:600]
+            if not (str(key).isdigit() and 1 <= int(key) <= 39):
+                continue
+            if isinstance(text, (list, tuple)):  # โมเดลในเครื่องบางทีตอบเหตุผลเป็นรายการ
+                text = ' '.join(str(t) for t in text if t)
+            if isinstance(text, str) and text.strip():
+                rationales[str(int(key))] = text.strip()[:600]
     return {'suggested_scores': scores, 'rationales': rationales,
             'summary_insight': str(data.get('summary_insight') or '')[:1500]}
 

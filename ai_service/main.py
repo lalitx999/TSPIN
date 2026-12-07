@@ -25,7 +25,7 @@ from .config import config
 from .sanitizer import MediaSanitizer, TextDeidentifier, PolicyGuard, DataClassification
 from .gateway import gateway
 from .library import library_engine
-from .soap import soap_structurer
+from .soap import normalize_soap, soap_structurer
 from .reasoning import biological_reasoner
 from .guardrail import ClinicalGuardrail
 from . import axis_evidence, axis_registry, kanda, red_flags
@@ -491,7 +491,7 @@ async def generate_soap_endpoint(
         domain_axis_product_map=cdss_brain.get("domain_axis_product_map"),
     )
 
-    soap_dict = soap_res.get("soap", {})
+    soap_dict = normalize_soap(soap_res.get("soap", {}))
 
     # 3. Guardrail Assertion Check on Assessment
     assessment_text = soap_dict.get("assessment", "")
@@ -641,7 +641,7 @@ async def visit_soap_endpoint(
         logger.warning(f"[Visit SOAP] Gemini returned non-JSON content: {e} | Raw: {content_raw[:300]}")
         return {"success": False, "error": "UNPARSEABLE", **meta}
 
-    soap = {k: str(raw_soap.get(k) or "").strip() for k in ("subjective", "objective", "assessment", "plan")}
+    soap = normalize_soap(raw_soap)  # โมเดลในเครื่องบางทีตอบเป็นรายการแทนข้อความ
     guarded = ClinicalGuardrail.sanitize_and_guard(soap["assessment"])
     soap["assessment"] = guarded["safe_text"]
     return {

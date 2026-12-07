@@ -479,3 +479,37 @@ class AxesQueueTests(TestCase):
             self._open_with_ai()
         direct.assert_called_once()
         self.assertFalse(AIJob.objects.exists())
+
+
+class SoapNormalizeTests(TestCase):
+    """โมเดลในเครื่องบางครั้งตอบช่อง SOAP เป็นรายการ/อ็อบเจกต์ (เคยทำให้ ai_service ตอบ 500 บนเว็บจริง)"""
+
+    def test_list_and_dict_fields_become_text(self):
+        from ai_service.soap import normalize_soap
+        soap = normalize_soap({'Subjective': 'ปวดหัว', 'objective': None,
+                               'assessment': ['สมดุลกลูโคสบกพร่อง', 'มีสัญญาณอักเสบ'],
+                               'plan': {'1': 'ตรวจ HbA1c', '2': 'ซักประวัติยา'}})
+        self.assertEqual(soap['subjective'], 'ปวดหัว')
+        self.assertEqual(soap['objective'], '')
+        self.assertEqual(soap['assessment'], '- สมดุลกลูโคสบกพร่อง\n- มีสัญญาณอักเสบ')
+        self.assertIn('ตรวจ HbA1c', soap['plan'])
+        self.assertTrue(all(isinstance(v, str) for v in soap.values()))
+
+    def test_intake_soap_endpoint_handles_list_assessment(self):
+        from unittest.mock import AsyncMock
+        from starlette.testclient import TestClient
+        from ai_service.config import config as ai_config
+        from ai_service.main import app as fastapi_app
+        api = TestClient(fastapi_app, headers={'X-Internal-Token': ai_config.INTERNAL_API_TOKEN})
+        reply = {'success': True, 'provider': 'ollama', 'model': 'qwen2.5:14b', 'usage': {},
+                 'content': json.dumps({'subjective': 'เจ็บหน้าอก', 'objective': 'FBS 130',
+                                        'assessment': ['สมดุลกลูโคสบกพร่อง', 'ควรประเมินด่วน'],
+                                        'plan': ['ตรวจ HbA1c']}, ensure_ascii=False)}
+        with patch('ai_service.soap.gateway.call_chat', new=AsyncMock(return_value=reply)):
+            resp = api.post('/api/ai/soap', json={'complaint': 'เจ็บหน้าอก'})
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data['success'])
+        self.assertFalse(data['is_fallback'])
+        self.assertIn('สมดุลกลูโคสบกพร่อง', data['soap']['assessment'])
+        self.assertEqual(data['soap']['plan'], 'ตรวจ HbA1c')

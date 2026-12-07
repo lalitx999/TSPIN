@@ -145,6 +145,40 @@ def extract_domain_axis_product_map(docs: list[dict]) -> str:
     return "\n".join(out_lines)
 
 
+def canonicalize_domain_axis_map(map_text: str) -> str:
+    """
+    ใช้ชื่อ DOMAIN/Axis จากทะเบียนที่แพทย์ยืนยัน (ai_service/axis_registry.py) เป็นชื่อหลักแหล่งเดียว
+    ส่วนหมวดผลิตภัณฑ์และสถานะ (ตรงขอบเขต / อนุมาน—ยังไม่ยืนยัน ฯลฯ) คงตามตาราง CSV เดิม
+    """
+    from ai_service import axis_registry as registry
+
+    out = []
+    for line in (map_text or "").splitlines():
+        header = line.startswith("ผังความสัมพันธ์")  # \b ใช้กับวรรณยุกต์/การันต์ไทยท้ายคำไม่ได้
+        dom = re.match(r"^DOMAIN\s*(\d+)\s*[:：\-]", line, flags=re.IGNORECASE)
+        axis = re.match(r"^(\s*-\s*)Axis\s*(\d+)\s*[:：\-]\s*.+?\s*<->(.*)$", line, flags=re.IGNORECASE)
+        if header:
+            out.append("ผังความสัมพันธ์ 12 Domain <-> 39 Axis <-> หมวดผลิตภัณฑ์ "
+                       f"(ชื่อโดเมน/แกนตามทะเบียนที่แพทย์ยืนยัน {registry.REGISTRY_VERSION}; หมวดผลิตภัณฑ์และสถานะจากตาราง CSV):")
+        elif dom and int(dom.group(1)) in registry.OFFICIAL_12_DOMAINS:
+            num = int(dom.group(1))
+            out.append(f"DOMAIN {num}: {registry.OFFICIAL_12_DOMAINS[num]}:")
+        elif axis and int(axis.group(2)) in registry.OFFICIAL_39_AXES:
+            num = int(axis.group(2))
+            out.append(f"{axis.group(1)}Axis {num}: {registry.OFFICIAL_39_AXES[num]} <->{axis.group(3)}")
+        else:
+            out.append(line)
+    return "\n".join(out)
+
+
+def _with_canonical_map(brain: dict) -> dict:
+    """เก็บผังจาก CSV ไว้อ้างอิง และให้ผังหลักใช้ชื่อตามทะเบียน (ทำในหน่วยความจำ ไม่แก้ไฟล์แคช)"""
+    raw = brain.get("domain_axis_product_map_csv") or brain.get("domain_axis_product_map", "")
+    brain["domain_axis_product_map_csv"] = raw
+    brain["domain_axis_product_map"] = canonicalize_domain_axis_map(raw)
+    return brain
+
+
 def clean_text_output(text: str) -> str:
     """Remove stray CJK lines/characters/punctuation and collapse excessive blank lines."""
     cleaned_lines = []
@@ -216,7 +250,7 @@ def build_knowledge_brain(
             with open(cache_file, "w", encoding="utf-8") as f:
                 json.dump(cached, f, ensure_ascii=False, indent=2)
         print(f"🧠 โหลด 'สมองความรู้' จาก: {cache_file}")
-        return cached
+        return _with_canonical_map(cached)
 
     print("\n🧠 กำลังสร้าง 'สมองความรู้' แบบละเอียดจากทุกไฟล์ในคลังความรู้...")
     structural_index = extract_structural_index(docs)
@@ -326,4 +360,4 @@ def build_knowledge_brain(
         json.dump(brain_data, f, ensure_ascii=False, indent=2)
 
     print(f"✅ บันทึก 'สมองความรู้' สำเร็จที่: {cache_file}")
-    return brain_data
+    return _with_canonical_map(brain_data)

@@ -70,3 +70,36 @@ class GroundingTests(SimpleTestCase):
         from ai_service.guardrail import ClinicalGuardrail
         self.assertIs(ClinicalGuardrail.GLOSSARY_REPLACEMENTS, cdss.responder.GLOSSARY_REPLACEMENTS)
         self.assertNotIn('มหาสมบัติ', ClinicalGuardrail.sanitize_glossary_typos('ค่ามหาสมบัติสูง'))
+
+
+class SingleAxisSourceTests(SimpleTestCase):
+    """E2c: ชื่อ 12 โดเมน / 39 แกน ใช้ทะเบียนที่แพทย์ยืนยัน (axis_registry) แหล่งเดียว CSV ให้แค่หมวดผลิตภัณฑ์/สถานะ"""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.brain = cdss.build_knowledge_brain(cdss.load_knowledge_files(cdss.DATA_FOLDER))
+
+    def test_map_uses_registry_names_and_keeps_csv_products(self):
+        from ai_service import axis_registry as registry
+        domains, axes, entries = cdss.responder.parse_canonical_map(self.brain['domain_axis_product_map'])
+        self.assertEqual(domains, registry.OFFICIAL_12_DOMAINS)
+        self.assertEqual(axes, registry.OFFICIAL_39_AXES)
+        self.assertEqual(len(entries), 39)
+        self.assertIn('ตรงขอบเขต', self.brain['domain_axis_product_map'])  # สถานะจาก CSV ยังอยู่
+        self.assertIn('Detoxification Capacity', self.brain['domain_axis_product_map_csv'])  # ผัง CSV เดิมเก็บไว้อ้างอิง
+        self.assertIn(registry.REGISTRY_VERSION, self.brain['domain_axis_product_map'].splitlines()[0])
+
+    def test_csv_axis_name_is_accepted_as_alias(self):
+        m = self.brain['domain_axis_product_map']
+        for text in ('Axis 15: Detoxification Capacity', 'Axis 35: Visceral Organ Functional Reserve',
+                     'Axis 31: Female Hormone Network', 'DOMAIN 11: Organ Resilience'):
+            self.assertEqual(cdss.validate_domain_axis_grounding(text, m), text)
+
+    def test_wrong_name_is_flagged_with_registry_name(self):
+        checked = cdss.validate_domain_axis_grounding('Axis 15: Liver Booster', self.brain['domain_axis_product_map'])
+        self.assertIn("('Axis 15: Detoxification & Cellular Defense')", checked)
+
+    def test_case_axis_selection_returns_registry_names(self):
+        out = cdss.select_matching_map_entries('ไต ตับ อวัยวะ creatinine สูง', self.brain['domain_axis_product_map'], 2)
+        self.assertIn('Axis 35: Organ Resilience & Functional Reserve', out)

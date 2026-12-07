@@ -183,11 +183,19 @@ class ClinicalGuardrail:
         official_axes: Dict[int, str],
         csv_domain_titles: Optional[Dict[int, str]] = None,
         matched_entries: str = "",
+        csv_axis_titles: Optional[Dict[int, str]] = None,
     ) -> Dict[str, Any]:
         """
         Deterministic post-check verifying that any cited DOMAIN (1-12) or Axis (1-39)
-        matches the canonical TSPI registry / CSV map. Flags invented or mismatched items.
+        matches the canonical TSPI registry. Flags invented or mismatched items.
+        ชื่อแบบตาราง CSV (axis_registry.CSV_*_TITLES) ยอมรับเป็นชื่อเรียกอื่น เพราะหลักฐานจากคลังความรู้ยังใช้ชื่อนั้น
         """
+        from . import axis_registry
+        if csv_domain_titles is None:
+            csv_domain_titles = axis_registry.CSV_DOMAIN_TITLES
+        if csv_axis_titles is None:
+            csv_axis_titles = axis_registry.CSV_AXIS_TITLES
+
         def _norm(val: str) -> str:
             return re.sub(r"[^a-z0-9ก-๙]+", " ", (val or "").lower()).strip()
 
@@ -212,9 +220,11 @@ class ClinicalGuardrail:
             if a_num not in official_axes:
                 issues.append(f"พบ 'Axis {a_num}: {a_name}' ซึ่งไม่มีในคลังความรู้ (มีเฉพาะ Axis 1–{len(official_axes)})")
             elif a_name:
-                expected = official_axes[a_num]
-                if _norm(expected) not in _norm(a_name) and _norm(a_name) not in _norm(expected):
-                    issues.append(f"ชื่อ 'Axis {a_num}: {a_name}' ไม่ตรงกับต้นฉบับ ('Axis {a_num}: {expected}')")
+                allowed = [official_axes[a_num]]
+                if csv_axis_titles and a_num in csv_axis_titles:
+                    allowed.append(csv_axis_titles[a_num])
+                if not any(_norm(a) in _norm(a_name) or _norm(a_name) in _norm(a) for a in allowed):
+                    issues.append(f"ชื่อ 'Axis {a_num}: {a_name}' ไม่ตรงกับต้นฉบับ ('Axis {a_num}: {allowed[0]}')")
 
         if not issues:
             return {"safe_text": text, "is_grounded": True, "issues": [], "guardrail_status": "PASS"}

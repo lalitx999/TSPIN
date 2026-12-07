@@ -73,6 +73,13 @@ CSV_DOMAIN_TITLES = {
     11: "Organ Resilience",
 }
 
+# ชื่อแกนในตาราง CSV ที่ต่างจาก PDF master จนเทียบแบบมี/ไม่มีคำต่อท้ายไม่ได้ (ใช้เป็นชื่อเรียกอื่นตอนตรวจเท่านั้น)
+# ชื่อหลักทุกที่ในระบบ (รวมผังที่ส่งให้ AI) ใช้ OFFICIAL_39_AXES — ดู ai_service/cdss/brain.py canonicalize_domain_axis_map
+CSV_AXIS_TITLES = {
+    15: "Detoxification Capacity",
+    35: "Visceral Organ Functional Reserve",
+}
+
 # แกนแรกและแกนสุดท้ายของแต่ละโดเมน
 DOMAIN_AXIS_RANGES = {
     1: (1, 4),

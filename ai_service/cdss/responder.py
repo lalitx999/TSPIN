@@ -145,15 +145,19 @@ def validate_domain_axis_grounding(
     matched_entries: str = "",
 ) -> str:
     """
-    Deterministic post-check ensuring cited DOMAIN 1-12 and Axis 1-39 match the official map.
-    ตรวจด้วยตัวเดียวกับ ClinicalGuardrail.validate_domain_axis_grounding (ไม่ซ้ำโค้ด) โดยใช้ชื่อจากผัง CSV
+    Deterministic post-check ensuring cited DOMAIN 1-12 and Axis 1-39 match the official registry.
+    ใช้ชื่อจากทะเบียนที่แพทย์ยืนยัน (axis_registry) แหล่งเดียว และตรวจด้วยตัวเดียวกับ ClinicalGuardrail
+    domain_axis_product_map ใช้แค่เช็กว่ามีผังโหลดอยู่ (ไม่มีผัง = ไม่ตรวจ เหมือนเดิม)
     """
-    domains, axes, _ = parse_canonical_map(domain_axis_product_map)
-    if not domains and not axes:
+    if not (domain_axis_product_map or "").strip():
         return report_text
+    from ai_service import axis_registry
     from ai_service.guardrail import ClinicalGuardrail  # import ตอนใช้: guardrail import cdss อยู่แล้ว
     return ClinicalGuardrail.validate_domain_axis_grounding(
-        report_text, official_domains=domains, official_axes=axes, matched_entries=matched_entries,
+        report_text,
+        official_domains=axis_registry.OFFICIAL_12_DOMAINS,
+        official_axes=axis_registry.OFFICIAL_39_AXES,
+        matched_entries=matched_entries,
     )["safe_text"]
 
 

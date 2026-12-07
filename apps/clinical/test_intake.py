@@ -1066,3 +1066,78 @@ class Phase3ChatAndVoiceTests(IntakeTestBase):
         self.assertEqual(box.contents['soap']['plan'], 'ติดตาม')
         detail = self.client.get(reverse('clinical:intake_detail', args=[box.id]))
         self.assertContains(detail, 'คนไข้ปวดหลังสามวัน')  # ผู้บันทึกเปิดได้ทันที
+
+
+class LineMediaDescribeTests(IntakeTestBase):
+    """รูป/วิดีโอจาก LINE: เปิด LINE_MEDIA_DESCRIBE_ENABLED แล้ว Gemini บรรยายเก็บในรอบแชท เข้า SOAP พร้อมป้ายกำกับ"""
+
+    def setUp(self):
+        super().setUp()
+        from django.core.cache import cache
+        cache.clear()
+        self.ai_background.side_effect = lambda func, *args: func(*args)
+
+    def _media_event(self, msg_id, kind):
+        return {'type': 'message', 'replyToken': f'rt-{msg_id}', 'source': {'userId': 'U_INTAKE_1'},
+                'message': {'id': msg_id, 'type': kind}}
+
+    def _described(self, text):
+        fake = MagicMock(status_code=200)
+        fake.json.return_value = {'success': True, 'observations': text}
+        return fake
+
+    def _post(self, events, content, responses):
+        with patch('patients.views_line.LineMessagingService.get_message_content', return_value=content), \
+                patch('patients.line_ai.httpx.post', side_effect=responses) as post, \
+                patch('patients.views_line.LineMessagingService.reply_message', return_value=True):
+            _signed_post(self.client, events)
+        return post
+
+    def test_media_is_not_described_when_flag_off(self):
+        post = self._post([self._media_event('vd1', 'video')], (b'vid', 'video/mp4'), [])
+        post.assert_not_called()
+        self.assertEqual(Box.objects.get(patient=self.patient).contents['messages'][0]['text'], '')
+
+    @override_settings(LINE_MEDIA_DESCRIBE_ENABLED=True)
+    def test_video_description_is_stored_and_reaches_soap_text(self):
+        post = self._post([self._media_event('vd1', 'video')], (b'vid', 'video/mp4'),
+                          [self._described('[00:03] เข่าขวาบวม เดินกะเผลก')])
+        self.assertTrue(post.call_args.args[0].endswith('/api/intake/video'))
+        box = Box.objects.get(patient=self.patient)
+        self.assertEqual(box.contents['messages'][0]['text'], '[00:03] เข่าขวาบวม เดินกะเผลก')
+        soap_text = services_intake.transcript_text(box)
+        self.assertIn('เข่าขวาบวม', soap_text)
+        self.assertIn(services_intake.MEDIA_TRANSCRIPT_LABEL, soap_text)
+
+    @override_settings(LINE_MEDIA_DESCRIBE_ENABLED=True)
+    def test_each_image_in_a_burst_is_described(self):
+        png = b'\x89PNG fake'
+        post = self._post([self._media_event('im1', 'image'), self._media_event('im2', 'image')], (png, 'image/png'),
+                          [self._described('ผื่นแดงที่ข้อศอก'), _ai_response('ขอบคุณค่ะ'), self._described('ผื่นที่หัวเข่า')])
+        urls = [c.args[0] for c in post.call_args_list]
+        self.assertEqual(sum(u.endswith('/api/ai/visit/describe-images') for u in urls), 2)
+        texts = [m['text'] for m in Box.objects.get(patient=self.patient).contents['messages'] if m['kind'] == 'image']
+        self.assertIn('ผื่นแดงที่ข้อศอก', texts)
+        self.assertIn('ผื่นที่หัวเข่า', texts)
+
+    @override_settings(LINE_MEDIA_DESCRIBE_ENABLED=True)
+    def test_description_is_deidentified(self):
+        self._post([self._media_event('vd2', 'video')], (b'vid', 'video/mp4'),
+                   [self._described('ใบแล็บ เบอร์ติดต่อ 0812345678 ค่า FBS 210')])
+        text = Box.objects.get(patient=self.patient).contents['messages'][0]['text']
+        self.assertIn('FBS 210', text)
+        self.assertNotIn('0812345678', text)
+
+    @override_settings(LINE_MEDIA_DESCRIBE_ENABLED=True)
+    def test_oversized_video_is_kept_for_doctor_only(self):
+        from patients import line_ai
+        big = b'x' * (line_ai.MAX_DESCRIBE_VIDEO_BYTES + 1)
+        post = self._post([self._media_event('vd3', 'video')], (big, 'video/mp4'), [])
+        post.assert_not_called()
+
+    @override_settings(LINE_MEDIA_DESCRIBE_ENABLED=True)
+    def test_failed_description_leaves_message_empty(self):
+        fail = MagicMock(status_code=200)
+        fail.json.return_value = {'success': False, 'local_only': True}
+        self._post([self._media_event('vd4', 'video')], (b'vid', 'video/mp4'), [fail])
+        self.assertEqual(Box.objects.get(patient=self.patient).contents['messages'][0]['text'], '')

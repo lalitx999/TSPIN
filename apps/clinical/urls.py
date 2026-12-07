@@ -11,6 +11,7 @@ urlpatterns = [
     # 39 Biological Axes Engine & Visualizer
     path('', views.axes_explorer_view, name='index'),
     path('axes/', views.axes_explorer_view, name='axes_explorer'),
+    path('axes/ai-status/', views.axes_ai_status_view, name='axes_ai_status'),
     path('axis-graph/', views.axis_graph_view, name='axis_graph'),
     path('graph/', views.axis_graph_view, name='axis_graph_alias'),
     path('axis-timeline/', views.axis_timeline_view, name='axis_timeline'),
@@ -30,6 +31,7 @@ urlpatterns = [
     path('intake/', views_intake.intake_list_view, name='intake_list'),
     path('intake/<uuid:box_id>/', views_intake.intake_detail_view, name='intake_detail'),
     path('intake/<uuid:box_id>/summarize/', views_intake.intake_summarize_action, name='intake_summarize'),
+    path('intake/<uuid:box_id>/ai-status/', views_intake.intake_ai_status_view, name='intake_ai_status'),
     path('intake/<uuid:box_id>/commit/', views_intake.intake_commit_action, name='intake_commit'),
     path('intake/<uuid:box_id>/media/<str:media_id>/', views_intake.intake_media_view, name='intake_media'),
     path('voice-soap/', views_intake.voice_soap_action, name='voice_soap'),

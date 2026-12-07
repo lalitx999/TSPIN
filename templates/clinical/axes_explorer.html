@@ -75,6 +75,52 @@
         </div>
     </div>
 
+    {% if ai_job %}
+    <!-- รอเครื่อง AI ในคลินิกร่างคะแนน 39 แกน (AI_SOAP_MODE=queue) -->
+    <div class="alert alert-info small mb-3" id="axesAiStatus" role="status" aria-live="polite"
+         data-status-url="{% url 'clinical:axes_ai_status' %}?patient_id={{ patient.pk }}"
+         data-done-url="{% url 'clinical:axes_explorer' %}?patient_id={{ patient.pk }}&ai_job=">
+        <i class="fas fa-spinner fa-spin me-1"></i>
+        <span id="axesAiText">{% if ai_job.status == 'running' %}เครื่อง AI ในคลินิกกำลังร่างคะแนน 39 แกน…{% else %}รอคิวเครื่อง AI ในคลินิก…{% endif %}</span>
+        {% if not ai_worker_online %}<div class="mt-1 text-danger">เครื่อง AI ในคลินิกยังไม่ออนไลน์ งานจะรอในคิวจนกว่าเครื่องจะกลับมา ระหว่างนี้ปรับคะแนนเองได้</div>{% endif %}
+    </div>
+    <script>
+        (function () {
+            var box = document.getElementById('axesAiStatus');
+            var text = document.getElementById('axesAiText'), touched = false;
+            document.addEventListener('input', function (e) { if (e.target.closest('#axes-score-form')) touched = true; });
+            function tick() {
+                fetch(box.dataset.statusUrl, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+                    if (d.status === 'done') {
+                        var url = box.dataset.doneUrl + encodeURIComponent(d.job_id);
+                        if (!touched) { window.location.href = url; return; }
+                        box.className = 'alert alert-success small mb-3';
+                        box.innerHTML = '';
+                        var a = document.createElement('a');
+                        a.href = url;
+                        a.textContent = 'ร่างคะแนน 39 แกนพร้อมแล้ว คลิกเพื่อโหลด (คะแนนที่ปรับไว้จะหาย)';
+                        box.appendChild(a);
+                        return;
+                    }
+                    if (d.status === 'failed' || d.status === 'cancelled') {
+                        box.className = 'alert alert-warning small mb-3';
+                        box.textContent = 'AI ร่างคะแนนไม่สำเร็จ' + (d.error ? ': ' + d.error : '') + ' — ปรับคะแนนเองได้ หรือกด "ให้ AI ร่างคะแนน" อีกครั้ง';
+                        return;
+                    }
+                    if (d.status === 'queued') {
+                        text.textContent = (d.worker_online ? 'รอคิวเครื่อง AI ในคลินิก' : 'เครื่อง AI ในคลินิกยังไม่ออนไลน์ งานรอในคิว')
+                            + (d.queue_position ? ' (คิวที่ ' + d.queue_position + ')' : '') + '…';
+                    } else if (d.status === 'running') {
+                        text.textContent = 'เครื่อง AI ในคลินิกกำลังร่างคะแนน 39 แกน…';
+                    }
+                    setTimeout(tick, 4000);
+                }).catch(function () { setTimeout(tick, 8000); });
+            }
+            setTimeout(tick, 4000);
+        })();
+    </script>
+    {% endif %}
+
     <!-- AI Copilot & Dysfunctional Axes Summary (Compact Collapsible) -->
     {% if dysfunctional_axes or ai_suggestions.success %}
     <div class="card shadow-sm border border-danger-subtle mb-3 overflow-hidden">

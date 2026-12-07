@@ -198,6 +198,10 @@ class VisitSoapEndpointTests(TestCase):
         from ai_service.config import config as ai_config
         from ai_service.main import app as fastapi_app
         self.api = TestClient(fastapi_app, headers={'X-Internal-Token': ai_config.INTERNAL_API_TOKEN})
+        # เทสต์ชุดนี้คือทาง Gemini (AI_SOAP_PROVIDER ไม่ใช่ ollama) ทางคิว/Ollama อยู่ใน intelligence/test_ai_jobs.py
+        provider = patch.object(ai_config, 'SOAP_PROVIDER', 'gemini')
+        provider.start()
+        self.addCleanup(provider.stop)
 
     def test_images_are_sanitized_and_text_deidentified_before_gemini(self):
         reply = {'success': True, 'content': json.dumps(SOAP, ensure_ascii=False), 'provider': 'gemini',

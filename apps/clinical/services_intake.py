@@ -169,6 +169,10 @@ def close_idle_line_sessions() -> None:
         close_session(box, reason='idle')
 
 
+# ป้ายกำกับข้อความที่ AI ภายนอก (Gemini) ถอดจากสื่อ: ยังไม่มีบุคลากรตรวจ ไม่ใช่ข้อมูลทางคลินิกที่ยืนยันแล้ว
+MEDIA_TRANSCRIPT_LABEL = 'ถอดโดย AI ยังไม่ผ่านการตรวจทางคลินิก'
+
+
 def transcript_text(box: Box) -> str:
     lines = []
     for m in (box.contents or {}).get('messages', []):
@@ -176,17 +180,84 @@ def transcript_text(box: Box) -> str:
         if m.get('kind') == 'text' and m.get('text'):
             lines.append(f"{who}: {m['text']}")
         elif m.get('kind') != 'text':
-            lines.append(f"{who}: [ส่ง{MEDIA_LABELS.get(m.get('kind'), 'ไฟล์')}]")
+            label = MEDIA_LABELS.get(m.get('kind'), 'ไฟล์')
+            if (m.get('text') or '').strip():
+                # เช่น ข้อความเสียงที่ถอดแล้ว: ส่งเนื้อหาให้ AI ร่าง SOAP ด้วย พร้อมป้ายว่ายังไม่ตรวจทาน
+                lines.append(f"{who}: [{label} — {MEDIA_TRANSCRIPT_LABEL}] {m['text'].strip()}")
+            else:
+                lines.append(f"{who}: [ส่ง{label}]")
     return "\n".join(lines)
 
 
-def summarize_with_ai(box: Box, user) -> Tuple[bool, str]:
-    """
-    ส่งบทสนทนา (ลบข้อมูลระบุตัวตนแล้ว) ให้ FastAPI ร่าง SOAP
-    ถ้า AI ไม่ตอบจริง (fallback) จะไม่บันทึกร่าง เพื่อไม่ให้แม่แบบถูกมองว่าเป็นผล AI
-    """
+def sanitize_media_text(text: str, limit: int = 4000) -> str:
+    """คำบรรยายสื่อจาก AI ภายนอก: ลบข้อมูลระบุตัวตนที่อาจอ่านได้จากรูป (เช่น ชื่อบนใบแล็บ) และจำกัดความยาว"""
+    cleaned = TextDeidentifier.sanitize((text or '').strip())['sanitized_text'].strip()
+    return cleaned[:limit]
+
+
+def build_soap_payload(box: Box) -> Optional[Dict[str, Any]]:
+    """ข้อมูลที่ส่งให้ AI ร่าง SOAP: บทสนทนาที่ลบข้อมูลระบุตัวตนแล้วเท่านั้น (None = ยังไม่มีข้อความ)"""
     raw = transcript_text(box)
     if not raw.strip():
+        return None
+    return {'complaint': TextDeidentifier.sanitize(raw)['sanitized_text']}
+
+
+def request_ai_summary(box: Box, user) -> Tuple[bool, str, bool]:
+    """
+    จุดเดียวที่ปุ่ม "ให้ AI สรุป SOAP" เรียก คืน (สำเร็จ, ข้อความ error, เข้าคิวหรือไม่)
+    AI_SOAP_MODE=queue: สร้างงานให้เครื่อง AI ในคลินิกมาหยิบ (ผลมาทีหลัง)
+    AI_SOAP_MODE=direct: เรียก ai_service ตรงแบบเดิม (ผลมาทันที)
+    """
+    if getattr(settings, 'AI_SOAP_MODE', 'direct') == 'queue':
+        from intelligence import ai_jobs
+        payload = build_soap_payload(box)
+        if payload is None:
+            return False, 'ยังไม่มีข้อความในกล่องนี้', False
+        ai_jobs.enqueue_intake_soap(box, user, payload)
+        return True, '', True
+    ok, error = summarize_with_ai(box, user)
+    return ok, error, False
+
+
+def apply_soap_result(box: Box, data: Dict[str, Any], user, gateway_label: str = '') -> Tuple[bool, str]:
+    """
+    นำร่าง SOAP จาก AI (direct หรือจาก worker) ใส่กล่อง ใช้ร่วมกันทั้งสองทาง
+    ถ้า AI ไม่ตอบจริง (fallback) จะไม่บันทึกร่าง เพื่อไม่ให้แม่แบบถูกมองว่าเป็นผล AI
+    """
+    if not data.get('success') or data.get('is_fallback') or not isinstance(data.get('soap'), dict):
+        AuditLog.objects.create(user=user, action='INTAKE_AI_SUMMARY_FAILED', model='Box', object_id=str(box.id),
+                                changes={'gateway': data.get('gateway', ''), 'is_fallback': data.get('is_fallback')})
+        return False, 'AI สรุปไม่สำเร็จในขณะนี้ กรุณาอ่านจากบทสนทนาต้นฉบับ หรือลองใหม่ภายหลัง'
+
+    with transaction.atomic():
+        locked = Box.objects.select_for_update().get(pk=box.pk)
+        if locked.emr_history_id:
+            # บุคลากรบันทึกเข้าเวชระเบียนไปก่อนที่ร่างจะมาถึง: ไม่เขียนทับ
+            return False, 'กล่องนี้บันทึกเข้าเวชระเบียนแล้ว'
+        gateway = gateway_label or data.get('gateway', '')
+        contents = dict(locked.contents or {})
+        contents['soap'] = {k: str(data['soap'].get(k, '')) for k in SOAP_FIELDS}
+        contents['soap_source'] = 'ai'
+        contents['ai_meta'] = {
+            'gateway': gateway,
+            'guardrail': data.get('guardrail', {}),
+            'generated_at': timezone.now().isoformat(),
+            'generated_by': getattr(user, 'username', ''),
+        }
+        contents['relevant_axes'] = data.get('relevant_axes', [])
+        locked.contents = contents
+        locked.save(update_fields=['contents', 'signature'])
+    box.contents = locked.contents
+    AuditLog.objects.create(user=user, action='INTAKE_AI_SUMMARY_CREATED', model='Box', object_id=str(box.id),
+                            changes={'gateway': gateway})
+    return True, ''
+
+
+def summarize_with_ai(box: Box, user) -> Tuple[bool, str]:
+    """ส่งบทสนทนา (ลบข้อมูลระบุตัวตนแล้ว) ให้ FastAPI ร่าง SOAP ทันที (AI_SOAP_MODE=direct)"""
+    payload = build_soap_payload(box)
+    if payload is None:
         return False, 'ยังไม่มีข้อความในกล่องนี้'
 
     provider = settings.AI_SOAP_PROVIDER
@@ -194,13 +265,13 @@ def summarize_with_ai(box: Box, user) -> Tuple[bool, str]:
     if not allowed:
         return False, budget_msg
 
-    sanitized = TextDeidentifier.sanitize(raw)['sanitized_text']
+    sanitized = payload['complaint']
     try:
         resp = httpx.post(
             f"{settings.AI_SERVICE_URL}/api/ai/soap",
             json={'complaint': sanitized},
             headers={'X-Internal-Token': settings.INTERNAL_API_TOKEN},
-            timeout=60.0,
+            timeout=120.0,
         )
         data = resp.json() if resp.status_code == 200 else {}
     except (httpx.HTTPError, ValueError) as exc:
@@ -211,26 +282,7 @@ def summarize_with_ai(box: Box, user) -> Tuple[bool, str]:
     if any((data.get('usage') or {}).values()):
         ai_budget.record_usage(data.get('provider') or provider, data.get('model', ''), data['usage'], 'intake_soap', user)
 
-    if not data.get('success') or data.get('is_fallback') or not isinstance(data.get('soap'), dict):
-        AuditLog.objects.create(user=user, action='INTAKE_AI_SUMMARY_FAILED', model='Box', object_id=str(box.id),
-                                changes={'gateway': data.get('gateway', ''), 'is_fallback': data.get('is_fallback')})
-        return False, 'AI สรุปไม่สำเร็จในขณะนี้ กรุณาอ่านจากบทสนทนาต้นฉบับ หรือลองใหม่ภายหลัง'
-
-    contents = dict(box.contents or {})
-    contents['soap'] = {k: str(data['soap'].get(k, '')) for k in SOAP_FIELDS}
-    contents['soap_source'] = 'ai'
-    contents['ai_meta'] = {
-        'gateway': data.get('gateway', ''),
-        'guardrail': data.get('guardrail', {}),
-        'generated_at': timezone.now().isoformat(),
-        'generated_by': user.username,
-    }
-    contents['relevant_axes'] = data.get('relevant_axes', [])
-    box.contents = contents
-    box.save(update_fields=['contents', 'signature'])
-    AuditLog.objects.create(user=user, action='INTAKE_AI_SUMMARY_CREATED', model='Box', object_id=str(box.id),
-                            changes={'gateway': data.get('gateway', '')})
-    return True, ''
+    return apply_soap_result(box, data, user)
 
 
 def commit_to_emr(box: Box, user, soap: Dict[str, str], vitals: Optional[Dict[str, Any]] = None) -> PatientHistory:

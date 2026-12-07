@@ -28,6 +28,7 @@ def axes_explorer_view(request):
     form = None
     scores_dict = {}
     ai_suggestions = None
+    ai_job = None
 
     if patient_id and str(patient_id).isdigit():
         patient = get_object_or_404(Patient, pk=patient_id)
@@ -71,10 +72,20 @@ def axes_explorer_view(request):
                 return redirect(f"{reverse('clinical:axis_graph')}?patient_id={patient.pk}")
         else:
             # ตรวจสอบว่าร้องขอให้ AI Copilot ร่างคะแนนจาก SOAP หรือไม่
-            if request.GET.get('auto_ai') == '1' or request.GET.get('auto_analyze') == '1':
-                from clinical.services.copilot import suggest_axes_from_encounter
-                ai_suggestions = suggest_axes_from_encounter(patient, request.user)
-                if ai_suggestions.get('success'):
+            if request.GET.get('ai_job'):
+                # กลับมาจากการรอเครื่อง AI ในคลินิก: โหลดร่างจากงานที่เสร็จแล้วของคนไข้คนนี้
+                ai_suggestions = _axes_from_job(patient, request.GET.get('ai_job'))
+                if ai_suggestions:
+                    scores_dict = {int(k): v for k, v in ai_suggestions['suggested_scores'].items()}
+                    form = BiologicalRecordForm(initial={f"axis_{k}": v for k, v in scores_dict.items()})
+                    messages.info(request, "เครื่อง AI ในคลินิกร่างคะแนน 39 แกนจาก SOAP ให้แล้ว โปรดตรวจทานก่อนบันทึก")
+            elif request.GET.get('auto_ai') == '1' or request.GET.get('auto_analyze') == '1':
+                from clinical.services.copilot import request_axes_suggestion
+                ai_suggestions = request_axes_suggestion(patient, request.user)
+                if ai_suggestions.get('queued'):
+                    ai_job = ai_suggestions['job']
+                    ai_suggestions = None
+                elif ai_suggestions.get('success'):
                     scores_dict = {int(k): v for k, v in (ai_suggestions.get('suggested_scores') or {}).items()}
                     form = BiologicalRecordForm(initial={f"axis_{k}": v for k, v in scores_dict.items()})
                     messages.info(request, "AI Physician Copilot ได้ร่างคะแนน 39 แกนจาก SOAP ให้แล้ว โปรดตรวจทานก่อนบันทึก")
@@ -132,7 +143,44 @@ def axes_explorer_view(request):
         'scores_dict': scores_dict,
         'dysfunctional_axes': dysfunctional_axes,
         'recommendations': recommendations,
+        'ai_job': ai_job,
+        'ai_worker_online': _worker_online() if ai_job else None,
     })
+
+
+def _worker_online() -> bool:
+    from intelligence import ai_jobs
+    return ai_jobs.is_worker_online()
+
+
+def _axes_from_job(patient, job_id):
+    """ร่าง 39 แกนจากงานคิวที่เสร็จแล้ว (ต้องเป็นของคนไข้คนนี้ และไม่เก่ากว่า 24 ชั่วโมง)"""
+    from datetime import timedelta
+    from django.core.exceptions import ValidationError
+    from django.utils import timezone
+    from intelligence.models import AIJob
+    try:
+        job = AIJob.objects.filter(pk=job_id, patient=patient, kind=AIJob.Kind.AXES_SUGGEST,
+                                   status=AIJob.Status.DONE,
+                                   created_at__gte=timezone.now() - timedelta(hours=24)).first()
+    except (ValidationError, ValueError):
+        return None
+    axes = (job.result or {}).get('axes') if job else None
+    return {**axes, 'success': True} if axes else None
+
+
+@clinical_staff_required
+def axes_ai_status_view(request):
+    """สถานะงานร่าง 39 แกนในคิวของคนไข้ (ไม่มีเนื้อหาทางคลินิก) ให้หน้า 39 แกนถามซ้ำระหว่างรอ"""
+    from django.http import JsonResponse
+    from intelligence import ai_jobs
+    patient_id = request.GET.get('patient_id') or ''
+    patient = get_object_or_404(Patient, pk=patient_id if patient_id.isdigit() else 0)
+    job = ai_jobs.latest_axes_job(patient)
+    data = ai_jobs.job_status_payload(job)
+    if job is not None:
+        data['job_id'] = str(job.id)
+    return JsonResponse(data)
 
 
 @clinical_staff_required

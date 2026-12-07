@@ -6,6 +6,7 @@ with strict Environment Variable loading and Zero-Retention compliance.
 
 import json
 import logging
+import re
 from typing import Dict, Any, List, Optional
 import httpx
 
@@ -23,11 +24,84 @@ def _usage(data: Dict[str, Any]) -> Dict[str, int]:
         "completion_tokens": int(usage.get("completion_tokens") or 0),
     }
 
+def clean_text_output(text: str) -> str:
+    """Remove stray CJK lines/characters/punctuation from model output and normalize blank lines."""
+    cleaned_lines = []
+    for line in (text or "").splitlines():
+        has_cjk = bool(re.search(r"[\u4e00-\u9fff]", line))
+        has_cjk_punct = bool(re.search(r"[，。、；：「」『』【】《》]", line))
+        has_thai = bool(re.search(r"[ก-๙]", line))
+        if (has_cjk or has_cjk_punct) and not has_thai:
+            continue
+        line = re.sub(r"[\u4e00-\u9fff，。、；：「」『』【】《》]", "", line)
+        cleaned_lines.append(line)
+    out = "\n".join(cleaned_lines)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    return out.strip()
+
+
 class ExternalAIGateway:
-    """Enterprise Gateway for Gemini, Groq, and DeepSeek Cloud AI services."""
+    """Enterprise Gateway for Local Ollama and Cloud AI services."""
 
     def __init__(self):
-        self.timeout = httpx.Timeout(45.0, connect=10.0)
+        self.timeout = httpx.Timeout(float(config.OLLAMA_TIMEOUT), connect=10.0)
+
+    # =========================================================================
+    # 0. LOCAL OLLAMA CLIENT (100% Offline Clinic AI: qwen2.5:14b)
+    # =========================================================================
+    async def call_ollama_chat(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = 0.05,
+        max_tokens: int = 2400,
+        json_mode: bool = False,
+        num_ctx: Optional[int] = None,
+        timeout: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Calls local Ollama /api/chat asynchronously with CJK cleanup and 120s timeout."""
+        meta = {"provider": "ollama", "model": config.OLLAMA_MODEL, "usage": {"prompt_tokens": 0, "completion_tokens": 0}}
+        if not config.is_ollama_available():
+            return {"success": False, "error": "OLLAMA_NOT_CONFIGURED", "content": "ไม่ได้ตั้งค่า OLLAMA_CHAT_URL / OLLAMA_MODEL", **meta}
+
+        payload: Dict[str, Any] = {
+            "model": config.OLLAMA_MODEL,
+            "stream": False,
+            "options": {
+                "num_ctx": int(num_ctx or config.OLLAMA_NUM_CTX),
+                "temperature": temperature,
+                "repeat_penalty": 1.15,
+                "num_predict": max_tokens,
+            },
+            "messages": messages,
+        }
+        if json_mode:
+            payload["format"] = "json"
+
+        req_timeout = httpx.Timeout(float(timeout or config.OLLAMA_TIMEOUT), connect=10.0)
+        try:
+            async with httpx.AsyncClient(timeout=req_timeout) as client:
+                resp = await client.post(config.OLLAMA_CHAT_URL, json=payload)
+            if resp.status_code == 200:
+                data = resp.json()
+                raw_content = (data.get("message") or {}).get("content", "")
+                content = clean_text_output(raw_content)
+                usage = {
+                    "prompt_tokens": int(data.get("prompt_eval_count") or 0),
+                    "completion_tokens": int(data.get("eval_count") or 0),
+                }
+                return {
+                    "success": True,
+                    "content": content,
+                    "raw": data,
+                    "provider": "ollama",
+                    "model": config.OLLAMA_MODEL,
+                    "usage": usage,
+                }
+            logger.error(f"Ollama API Error [{resp.status_code}]: {resp.text[:500]}")
+            return {"success": False, "error": f"HTTP_{resp.status_code}", "detail": resp.text[:500], **meta}
+        except Exception as e:
+            logger.error(f"Ollama Request Exception: {e}", exc_info=True)
+            return {"success": False, "error": str(e), **meta}
 
     # =========================================================================
     # 1. GROQ CLIENT (SOAP Structuring & Real-time Chat)
@@ -126,7 +200,15 @@ class ExternalAIGateway:
         max_tokens: int = 2048,
         json_mode: bool = False,
     ) -> Dict[str, Any]:
-        """เรียกผู้ให้บริการแชทตามที่ตั้งค่าไว้ (gemini | groq | openai)"""
+        """เรียกผู้ให้บริการแชทตามที่ตั้งค่าไว้ (ollama | gemini | groq | openai)"""
+        prov = (provider or config.CHAT_PROVIDER or "ollama").strip().lower()
+        if prov in ("ollama", "local"):
+            return await self.call_ollama_chat(
+                messages=messages,
+                temperature=temperature if temperature is not None else 0.05,
+                max_tokens=max_tokens,
+                json_mode=json_mode,
+            )
         fmt = {"type": "json_object"} if json_mode else None
         if provider == "gemini":
             sys_parts = [m.get("content", "") for m in messages if m.get("role") == "system"]

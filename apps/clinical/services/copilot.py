@@ -166,14 +166,8 @@ class CopilotContextBuilder:
         }
 
 
-def suggest_axes_from_encounter(patient: Patient, user=None) -> Dict[str, Any]:
-    """
-    ดึงข้อมูล Encounter (SOAP ล่าสุด + Vitals + โรคประจำตัว + แพ้ยา) ของคนไข้
-    ส่งให้ AI Copilot (Gemini 2.5) วิเคราะห์และร่างคะแนน 39 แกนชีววิทยา
-    """
-    import httpx
-    from django.conf import settings
-    from accounts.models import AuditLog
+def build_axes_payload(patient: Patient) -> Dict[str, Any]:
+    """ข้อมูลการตรวจล่าสุด (ลบตัวตนแล้ว) สำหรับให้ AI ร่างคะแนน 39 แกน ใช้ทั้งแบบเรียกตรงและแบบคิว"""
     from ai_service.sanitizer import TextDeidentifier
 
     last_history = patient.histories.order_by('-visit_date').first()
@@ -238,6 +232,20 @@ def suggest_axes_from_encounter(patient: Patient, user=None) -> Dict[str, Any]:
         'current_medications': clean_cur_med,
         'lab_biomarkers': patient_labs,
     }
+    return payload
+
+
+def suggest_axes_from_encounter(patient: Patient, user=None) -> Dict[str, Any]:
+    """
+    ดึงข้อมูล Encounter (SOAP ล่าสุด + Vitals + โรคประจำตัว + แพ้ยา) ของคนไข้
+    ส่งให้ AI Copilot (Gemini 2.5) วิเคราะห์และร่างคะแนน 39 แกนชีววิทยา
+    """
+    import httpx
+    from django.conf import settings
+    from accounts.models import AuditLog
+    from ai_service.sanitizer import TextDeidentifier
+
+    payload = build_axes_payload(patient)
 
     try:
         url = f"{settings.AI_SERVICE_URL}/api/ai/clinical/suggest-axes"
@@ -263,4 +271,17 @@ def suggest_axes_from_encounter(patient: Patient, user=None) -> Dict[str, Any]:
         logger.error(f"[Copilot Suggest Axes] Failed for patient {patient.pk}: {exc}")
 
     return {'success': False, 'suggested_scores': {}, 'rationales': {}, 'summary_insight': ''}
+
+
+def request_axes_suggestion(patient: Patient, user) -> Dict[str, Any]:
+    """
+    ปุ่ม "ให้ AI ร่างคะแนน 39 แกน" คืน {'queued': bool, ...}
+    AI_SOAP_MODE=queue: ใส่คิวให้เครื่อง AI ในคลินิกร่าง (ผลมาทีหลัง) — direct: เรียกตรงแบบเดิม
+    """
+    from django.conf import settings
+    if getattr(settings, 'AI_SOAP_MODE', 'direct') != 'queue':
+        return {'queued': False, **suggest_axes_from_encounter(patient, user)}
+    from intelligence import ai_jobs
+    job = ai_jobs.enqueue(ai_jobs.AIJob.Kind.AXES_SUGGEST, None, user, build_axes_payload(patient), patient=patient)
+    return {'queued': True, 'job': job, 'success': False}
 

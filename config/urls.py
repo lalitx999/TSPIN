@@ -40,6 +40,9 @@ urlpatterns = [
     # AI Physician & Streaming Copilot
     path('ai/', include('intelligence.urls')),
 
+    # เครื่อง AI ในคลินิกมาหยิบงาน/ส่งผล (ใช้ AI_WORKER_TOKEN ไม่ใช้ session)
+    path('ai-worker/', include('intelligence.urls_worker')),
+
     # Patient Portal & Self-service
     path('patient/', include('portal_patient.urls')),
 

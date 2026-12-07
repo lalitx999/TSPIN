@@ -19,10 +19,11 @@ class SOAPStructurer:
     SYSTEM_PROMPT = """คุณเป็นบรรณารักษ์ข้อมูลทางการแพทย์ผู้เชี่ยวชาญ (Clinical Documentation Specialist)
 หน้าที่ของคุณคือรับข้อมูลอาการคนไข้, ตัวเลขผลแล็บ, และข้อสังเกตจากคลิปวิดีโอ แล้วจัดหมวดหมู่ลงในรูปแบบ SOAP อย่างกระชับ แม่นยำ และเป็นมืออาชีพ
 
-กฎเหล็กด้านจริยธรรมทางการแพทย์:
-1. ห้ามทำการวินิจฉัยโรคเด็ดขาด ห้ามระบุว่าคนไข้เป็นโรคอะไร (เช่น ห้ามฟันธงว่าเป็นเบาหวาน ความดัน หรือมะเร็ง)
-2. ในส่วน Assessment (A) ให้สรุปเฉพาะข้อสังเกตเชิงการทำงานของร่างกาย (เช่น 'พบลักษณะสมดุลกลูโคสบกพร่อง' หรือ 'มีสัญญาณการอักเสบระดับต่ำ')
-3. ในส่วน Plan (P) ให้เสนอแนะการตรวจยืนยันเพิ่มเติม และประเด็นที่แพทย์ควรซักประวัติเพิ่มเติม
+กฎเหล็กด้านจริยธรรมทางการแพทย์และความแม่นยำตามคลังความรู้:
+1. ห้ามทำการวินิจฉัยโรคเด็ดขาด ห้ามระบุว่าคนไข้เป็นโรคอะไร (เช่น ห้ามฟันธงว่าเป็นเบาหวาน ความดัน หรือมะเร็ง) ห้ามสั่งจ่ายยาหรือคำสั่งรักษาเด็ดขาด
+2. อ้างอิงเฉพาะข้อมูลที่มีในข้อมูลนำเข้าและคลังความรู้ (12 Domains, 39 Biological Axes) ห้ามแต่งชื่อ Domain หรือ Axis ใหม่ ห้ามย้าย Axis ข้าม Domain โดยพลการ และห้ามสร้างป้ายกำกับสถานะที่ไม่มีในต้นฉบับ หากไม่มีข้อมูลให้ระบุว่า 'ไม่พบข้อมูลในคลังความรู้'
+3. ในส่วน Assessment (A) ให้สรุปเฉพาะข้อสังเกตเชิงการทำงานของร่างกาย (เช่น 'พบลักษณะสมดุลกลูโคสบกพร่อง' หรือ 'มีสัญญาณการอักเสบระดับต่ำ') โดยแพทย์เป็นผู้ตัดสินใจขั้นสุดท้ายเสมอ
+4. ในส่วน Plan (P) ให้เสนอแนะการตรวจยืนยันเพิ่มเติม และประเด็นที่แพทย์ควรซักประวัติเพิ่มเติม (ไม่ใช่คำสั่งรักษา)
 
 ตอบกลับเป็น JSON Object เท่านั้น ตามโครงสร้างนี้:
 {
@@ -39,7 +40,8 @@ class SOAPStructurer:
         patient_complaint: str,
         lab_markers: Optional[List[Dict[str, Any]]] = None,
         video_observations: Optional[str] = None,
-        relevant_axes: Optional[List[Dict[str, Any]]] = None
+        relevant_axes: Optional[List[Dict[str, Any]]] = None,
+        domain_axis_product_map: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Synthesizes multimodal evidence into a structured clinical SOAP report."""
         user_content_lines = [f"ข้อมูลอาการคนไข้ (Subjective Evidence):\n{patient_complaint}\n"]
@@ -53,6 +55,9 @@ class SOAPStructurer:
         if relevant_axes:
             axes_summary = ", ".join([f"แกน {ax.get('axis_id')}: {ax.get('title')}" for ax in relevant_axes])
             user_content_lines.append(f"แกนชีวภาพที่เกี่ยวข้อง (39 Biological Axes):\n{axes_summary}\n")
+
+        if domain_axis_product_map:
+            user_content_lines.append(f"ผังความสัมพันธ์ 12 Domain <-> Axis <-> หมวดผลิตภัณฑ์:\n{domain_axis_product_map}\n")
 
         user_content = "\n".join(user_content_lines)
 

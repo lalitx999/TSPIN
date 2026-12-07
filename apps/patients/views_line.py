@@ -397,6 +397,10 @@ def _handle_line_media(request: HttpRequest, patient: Patient, line_user_id: str
     media = media_store.save_encrypted(content[0], content[1], kind=f"line/{kind}") if content else None
     services_intake.append_message(box, kind, media=media, external_id=message_id)
 
+    if media is not None and kind in ('image', 'video') and settings.LINE_MEDIA_DESCRIBE_ENABLED:
+        # ทุกรูป/วิดีโอ (รวมที่ส่งติดกัน) ให้ Gemini บรรยายเก็บไว้ในรอบแชท เพื่อเข้าร่าง SOAP
+        line_ai.describe_media(box.id, message_id, kind, content[0], content[1])
+
     if media is None:
         _reply(reply_token, text_message('ขออภัยค่ะ ดึงไฟล์นี้ไม่สำเร็จ รบกวนส่งใหม่อีกครั้ง'))
     elif kind == 'audio' and settings.LINE_VOICE_TRANSCRIBE_ENABLED:

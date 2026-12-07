@@ -155,30 +155,115 @@ def summarize(box: Box, vitals: Dict[str, Any], user) -> Dict[str, str]:
     if any((data.get('usage') or {}).values()):
         ai_budget.record_usage(data.get('provider') or PROVIDER, data.get('model', ''), data['usage'], 'visit_soap', user)
 
+    soap = apply_soap_result(box, data, user, vitals)
+    if soap is None:
+        raise VisitError('AI สรุปไม่สำเร็จในขณะนี้ ลองใหม่อีกครั้ง หรือกด "กรอก SOAP เอง"')
+    return soap
+
+
+def apply_soap_result(box: Box, data: Dict[str, Any], user, vitals: Dict[str, Any],
+                      gateway_label: str = '') -> Optional[Dict[str, str]]:
+    """ใส่ร่าง SOAP จาก AI ลงร่างซักประวัติ (ทั้งแบบเรียกตรงและจากคิว) คืน None ถ้าใช้ผลไม่ได้"""
     soap = data.get('soap') if data.get('success') else None
     if not isinstance(soap, dict) or not any(str(soap.get(k) or '').strip() for k in services_intake.SOAP_FIELDS):
         AuditLog.objects.create(user=user, action='VISIT_AI_SUMMARY_FAILED', model='Box', object_id=str(box.id),
                                 changes={'error': str(data.get('error', 'no_response'))[:100]})
-        raise VisitError('AI สรุปไม่สำเร็จในขณะนี้ ลองใหม่อีกครั้ง หรือกด "กรอก SOAP เอง"')
+        return None
 
     soap = {k: str(soap.get(k) or '') for k in services_intake.SOAP_FIELDS}
-    contents = dict(box.contents or {})
-    contents['soap'] = soap
-    contents.pop('soap_edit', None)
-    contents['soap_source'] = 'ai'
-    contents['vitals'] = vitals
-    contents['ai_meta'] = {
-        'gateway': data.get('gateway', ''),
-        'guardrail': data.get('guardrail', {}),
-        'images_sent': data.get('images_sent', 0),
-        'generated_at': timezone.now().isoformat(),
-        'generated_by': user.username,
-    }
-    box.contents = contents
-    box.save(update_fields=['contents', 'signature'])
+    gateway = gateway_label or data.get('gateway', '')
+    with transaction.atomic():
+        locked = Box.objects.select_for_update().filter(pk=box.pk, status=Box.Status.DRAFT).first()
+        if locked is None or locked.emr_history_id:
+            return None  # ร่างถูกทิ้งหรือบันทึกเข้าเวชระเบียนไปก่อนผลมาถึง
+        contents = dict(locked.contents or {})
+        contents['soap'] = soap
+        contents.pop('soap_edit', None)
+        contents['soap_source'] = 'ai'
+        contents['vitals'] = vitals
+        contents['ai_meta'] = {
+            'gateway': gateway,
+            'guardrail': data.get('guardrail', {}),
+            'images_sent': data.get('images_sent', contents.get('image_notes_count', 0)),
+            'generated_at': timezone.now().isoformat(),
+            'generated_by': getattr(user, 'username', ''),
+        }
+        locked.contents = contents
+        locked.save(update_fields=['contents', 'signature'])
+    box.contents = locked.contents
     AuditLog.objects.create(user=user, action='VISIT_AI_SUMMARY_CREATED', model='Box', object_id=str(box.id),
-                            changes={'gateway': data.get('gateway', ''), 'images': data.get('images_sent', 0)})
+                            changes={'gateway': gateway, 'images': data.get('images_sent', 0)})
     return soap
+
+
+def describe_images(box: Box, user) -> Tuple[str, int]:
+    """
+    ขั้นแรกของโหมดคิว: ส่งรูปให้ ai_service บน VPS ให้ Gemini บรรยายเป็นข้อความ (AI_MEDIA_PROVIDER=gemini)
+    คืน (คำบรรยาย, จำนวนรูปที่บรรยายได้) — บรรยายไม่ได้คืน ('', 0) แล้วให้แพทย์ดูรูปเอง
+    """
+    files = []
+    for m in images(box):
+        data = media_store.read_decrypted(m['media'])
+        if data:
+            files.append(('images', (f"{m['media']['media_id']}.img", data, m['media'].get('content_type', 'image/jpeg'))))
+    if not files:
+        return '', 0
+    allowed, _msg = ai_budget.check_budget(PROVIDER)
+    if not allowed:
+        return '', 0
+    try:
+        resp = httpx.post(f"{settings.AI_SERVICE_URL}/api/ai/visit/describe-images", files=files,
+                          headers={'X-Internal-Token': settings.INTERNAL_API_TOKEN}, timeout=120.0)
+        data = resp.json() if resp.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.error(f"[Visit AI] describe images failed for box {box.id}: {type(exc).__name__}")
+        data = {}
+    if any((data.get('usage') or {}).values()):
+        ai_budget.record_usage(data.get('provider') or PROVIDER, data.get('model', ''), data['usage'],
+                               'visit_image_describe', user)
+    if not data.get('success'):
+        return '', 0
+    return str(data.get('observations') or '').strip(), int(data.get('images_sent') or 0)
+
+
+def request_summary(box: Box, vitals: Dict[str, Any], user) -> Tuple[bool, Optional[Dict[str, str]]]:
+    """
+    ปุ่ม "ให้ AI สรุป SOAP" ของหน้าซักประวัติ คืน (เข้าคิวหรือไม่, ร่าง SOAP ถ้าได้ทันที)
+    AI_SOAP_MODE=queue: รูป -> Gemini บรรยาย (บน VPS), ข้อความทั้งหมด -> คิวให้เครื่อง AI ในคลินิกร่าง
+    AI_SOAP_MODE=direct: เรียก ai_service ตรงแบบเดิม
+    """
+    if getattr(settings, 'AI_SOAP_MODE', 'direct') != 'queue':
+        return False, summarize(box, vitals, user)
+
+    from intelligence import ai_jobs
+    contents = box.contents or {}
+    history = (contents.get('history_text') or '').strip()
+    pictures = images(box)
+    if not history and not pictures:
+        raise VisitError('กรุณาซักประวัติก่อน (พิมพ์ พูด หรือแนบรูปอย่างน้อยหนึ่งอย่าง)')
+
+    notes, described = describe_images(box, user) if pictures else ('', 0)
+    if pictures and not notes and not history:
+        raise VisitError('AI บรรยายรูปไม่สำเร็จ และไม่มีข้อความซักประวัติ กรุณาพิมพ์อาการเพิ่ม หรือกด "กรอก SOAP เอง"')
+
+    with transaction.atomic():
+        locked = Box.objects.select_for_update().get(pk=box.pk)
+        new_contents = dict(locked.contents or {})
+        new_contents['vitals'] = vitals
+        new_contents['image_notes'] = notes  # ให้แพทย์เห็นว่า AI บรรยายรูปว่าอะไร (ยังไม่ผ่านการตรวจทางคลินิก)
+        new_contents['image_notes_count'] = described
+        locked.contents = new_contents
+        locked.save(update_fields=['contents', 'signature'])
+    box.contents = locked.contents
+
+    payload = {
+        'history': TextDeidentifier.sanitize(history)['sanitized_text'],
+        'vitals': vitals,
+        'image_notes': TextDeidentifier.sanitize(notes)['sanitized_text'] if notes else '',
+        'images_total': len(pictures),
+    }
+    ai_jobs.enqueue(ai_jobs.AIJob.Kind.VISIT_SOAP, box, user, payload)
+    return True, None
 
 
 def unlock_manual_soap(box: Box, user) -> None:
@@ -189,6 +274,9 @@ def unlock_manual_soap(box: Box, user) -> None:
     box.contents = contents
     box.save(update_fields=['contents', 'signature'])
     AuditLog.objects.create(user=user, action='VISIT_MANUAL_SOAP', model='Box', object_id=str(box.id))
+    # ยกเลิกงานร่างที่ยังรอในคิว ไม่ให้ร่างจาก AI มาทับ SOAP ที่กำลังพิมพ์เอง
+    from intelligence import ai_jobs
+    ai_jobs.cancel_pending(box, user)
 
 
 def commit(box: Box, user, soap: Dict[str, str], vitals: Dict[str, Any]) -> PatientHistory:

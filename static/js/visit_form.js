@@ -73,6 +73,11 @@
             images: state.images || [],
             soap: Object.assign({ subjective: '', objective: '', assessment: '', plan: '' }, state.soap || {}),
             soapSource: state.soap_source || 'none',
+            soapMode: state.soap_mode || 'direct',
+            imageNotes: state.image_notes || '',
+            waitingAi: false,
+            waitingText: '',
+            pollTimer: null,
             reviewed: false,
             invalid: [],
             busy: '',
@@ -113,6 +118,7 @@
             init: function () {
                 var self = this;
                 window.addEventListener('beforeunload', function () { if (self.saveTimer) self.save(); });
+                if (state.ai_job_pending) self.waitForAi(true);  // รีเฟรชหน้าระหว่างรอเครื่อง AI: ถามต่อ
             },
 
             // ---------- คำขอไปเซิร์ฟเวอร์ ----------
@@ -334,7 +340,11 @@
                         return self.post(self.urls.summarize, self.payload());
                     }).then(function (res) {
                         self.busy = '';
-                        if (res.ok) {
+                        if (res.ok && res.queued) {
+                            self.imageNotes = res.image_notes || '';
+                            if (window.Swal) window.Swal.close();
+                            self.waitForAi(res.worker_online);
+                        } else if (res.ok) {
                             self.soap = Object.assign({}, res.soap);
                             self.soapSource = 'ai';
                             self.reviewed = false;
@@ -350,6 +360,45 @@
                     });
                 });
             },
+            // โหมดคิว: ถามสถานะทุก 3 วินาทีจนเครื่อง AI ในคลินิกร่างเสร็จ (ใช้หน้าอื่นต่อระหว่างรอได้)
+            waitForAi: function (workerOnline) {
+                var self = this;
+                clearTimeout(this.pollTimer);
+                this.waitingAi = true;
+                this.waitingText = workerOnline === false
+                    ? 'เครื่อง AI ในคลินิกยังไม่ออนไลน์ งานรอในคิว ระหว่างนี้กด "กรอก SOAP เอง" ได้'
+                    : 'ส่งงานให้เครื่อง AI ในคลินิกแล้ว กำลังรอร่าง SOAP…';
+                this.canManual = true;
+                var tick = function () {
+                    var url = self.urls.aiStatus + '?box_id=' + encodeURIComponent(self.boxId || '');
+                    fetch(url, { credentials: 'same-origin' }).then(function (r) { return r.json(); }).then(function (d) {
+                        if (!self.waitingAi) return;
+                        if (d.status === 'cancelled') { self.waitingAi = false; return; }
+                        if (d.status === 'done' && d.soap) {
+                            self.waitingAi = false;
+                            self.soap = Object.assign({}, d.soap);
+                            self.soapSource = 'ai';
+                            self.reviewed = false;
+                            alertBox({ icon: 'success', title: 'AI สรุปเรียบร้อย', text: 'กรุณาตรวจทานและแก้ไข SOAP ทุกช่องก่อนบันทึกเข้าเวชระเบียน', confirmButtonText: 'ไปตรวจทาน' })
+                                .then(function () { document.getElementById('visit-step-3').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+                            return;
+                        }
+                        if (d.status === 'failed' || d.status === 'done' || d.status === 'none') {
+                            self.waitingAi = false;
+                            alertBox({ icon: 'error', title: 'AI สรุปไม่สำเร็จ', text: d.error || 'ลองใหม่อีกครั้ง หรือกด "กรอก SOAP เอง"' });
+                            return;
+                        }
+                        if (d.status === 'queued') {
+                            self.waitingText = (d.worker_online ? 'รอคิวเครื่อง AI ในคลินิก' : 'เครื่อง AI ในคลินิกยังไม่ออนไลน์ งานรอในคิว')
+                                + (d.queue_position ? ' (คิวที่ ' + d.queue_position + ')' : '') + '…';
+                        } else if (d.status === 'running') {
+                            self.waitingText = 'เครื่อง AI ในคลินิกกำลังร่าง SOAP…';
+                        }
+                        self.pollTimer = setTimeout(tick, 3000);
+                    }).catch(function () { self.pollTimer = setTimeout(tick, 6000); });
+                };
+                this.pollTimer = setTimeout(tick, 3000);
+            },
             manualSoap: function () {
                 var self = this;
                 confirmBox({ icon: 'question', title: 'กรอก SOAP เอง?', text: 'ใช้เมื่อ AI สรุปไม่ได้ ระบบจะบันทึกว่า SOAP นี้ไม่ได้มาจาก AI', confirmButtonText: 'กรอกเอง' })
@@ -360,7 +409,7 @@
                             fd.append('box_id', self.boxId);
                             return self.post(self.urls.manual, fd);
                         }).then(function (res) {
-                            if (res.ok) self.soapSource = 'manual';
+                            if (res.ok) { self.soapSource = 'manual'; self.waitingAi = false; clearTimeout(self.pollTimer); }
                             else alertBox({ icon: 'error', title: 'เปิดช่อง SOAP ไม่สำเร็จ', text: res.error });
                         });
                     });

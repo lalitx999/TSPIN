@@ -160,7 +160,13 @@ def patient_detail_view(request, patient_id):
             'images': [{'media_id': m['media']['media_id'],
                         'url': reverse('clinical:intake_media', kwargs={'box_id': draft.id, 'media_id': m['media']['media_id']})}
                        for m in services_visit.images(draft)],
+            'image_notes': contents.get('image_notes', ''),
         }
+        from intelligence import ai_jobs
+        pending = ai_jobs.latest_job_for_box(draft)
+        visit_state['ai_job_pending'] = bool(pending and pending.is_pending)
+    from django.conf import settings as dj_settings
+    visit_state['soap_mode'] = dj_settings.AI_SOAP_MODE
 
     # ดึงผลแล็บล่าสุดของคนไข้
     from intelligence.models import AgenticArtifact

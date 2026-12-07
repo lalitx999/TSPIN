@@ -32,6 +32,9 @@ class OfflineAITestRunner(DiscoverRunner):
         BotanyConfig.DEEPSEEK_API_KEY = ''
         BotanyConfig.GROQ_API_KEY = ''
         BotanyConfig.GEMINI_API_KEY = ''
+        # Ollama ไม่ต้องใช้ key: ถ้าเครื่องที่รันเทสต์เปิด Ollama ไว้ เทสต์จะไปเรียกโมเดลจริง ตัด URL ทิ้งให้ใช้ทาง "ไม่พร้อม"
+        os.environ['OLLAMA_CHAT_URL'] = ''
+        BotanyConfig.OLLAMA_CHAT_URL = ''
         BotanyConfig.INTERNAL_API_TOKEN = TEST_INTERNAL_API_TOKEN
 
         from django.conf import settings

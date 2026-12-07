@@ -3,9 +3,10 @@
 หมอและพยาบาล (รวมผู้ช่วยพยาบาล) ใช้ได้ทุกขั้น โดยต้องปลดล็อกกล่องด้วยรหัสเปิดกล่องส่วนตัวก่อนเห็นเนื้อหา
 """
 
+from django.conf import settings
 from django.contrib import messages
 from django.db.models import Case, IntegerField, Q, Value, When
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -17,6 +18,7 @@ from accounts.views import get_client_ip
 from clinical import media_store, services_intake
 from clinical.models import Box
 from clinical.views_box import is_box_unlocked
+from intelligence import ai_jobs
 from patients import line_alerts
 
 INTAKE_SOURCES = (Box.Source.LINE, Box.Source.WEB, Box.Source.CLINIC)
@@ -96,6 +98,9 @@ def intake_detail_view(request: HttpRequest, box_id) -> HttpResponse:
         'soap_source': contents.get('soap_source', 'none'),
         'ai_meta': contents.get('ai_meta', {}),
         'inbox': _inbox(box),
+        'soap_mode': settings.AI_SOAP_MODE,
+        'ai_job': ai_jobs.latest_job_for_box(box) if settings.AI_SOAP_MODE == 'queue' else None,
+        'ai_worker_online': ai_jobs.is_worker_online() if settings.AI_SOAP_MODE == 'queue' else None,
     })
 
 
@@ -108,12 +113,23 @@ def intake_summarize_action(request: HttpRequest, box_id) -> HttpResponse:
     elif box.emr_history_id:
         messages.error(request, "กล่องนี้บันทึกเข้าเวชระเบียนแล้ว")
     else:
-        ok, error = services_intake.summarize_with_ai(box, request.user)
-        if ok:
+        ok, error, queued = services_intake.request_ai_summary(box, request.user)
+        if ok and queued:
+            messages.info(request, "ส่งงานให้เครื่อง AI ในคลินิกแล้ว ร่าง SOAP จะขึ้นในหน้านี้เมื่อเสร็จ")
+        elif ok:
             messages.success(request, "AI ร่าง SOAP เรียบร้อย กรุณาตรวจทานและแก้ไขก่อนบันทึก")
         else:
             messages.error(request, error)
     return redirect('clinical:intake_detail', box_id=box.id)
+
+
+@clinical_staff_required
+def intake_ai_status_view(request: HttpRequest, box_id) -> HttpResponse:
+    """สถานะงาน AI ของกล่อง ให้หน้าเว็บถามซ้ำระหว่างรอ worker (ไม่มีเนื้อหาทางคลินิก)"""
+    box = _get_intake_box(box_id)
+    if not is_box_unlocked(request, box):
+        return JsonResponse({'status': 'locked'}, status=403)
+    return JsonResponse(ai_jobs.job_status_payload(ai_jobs.latest_job_for_box(box)))
 
 
 @require_POST
@@ -185,8 +201,10 @@ def voice_soap_action(request: HttpRequest) -> HttpResponse:
         client_ip=get_client_ip(request), user_agent=request.META.get('HTTP_USER_AGENT', '')[:500],
     )
 
-    ok, error = services_intake.summarize_with_ai(box, request.user)
-    if ok:
+    ok, error, queued = services_intake.request_ai_summary(box, request.user)
+    if ok and queued:
+        messages.info(request, "ส่งเสียงบันทึกให้เครื่อง AI ในคลินิกแล้ว ร่าง SOAP จะขึ้นในหน้านี้เมื่อเสร็จ")
+    elif ok:
         messages.success(request, "AI ร่าง SOAP จากเสียงบันทึกแล้ว กรุณาตรวจทานก่อนบันทึกเข้าเวชระเบียน")
     else:
         messages.warning(request, f"{error} สามารถพิมพ์ SOAP เองแล้วบันทึกได้")

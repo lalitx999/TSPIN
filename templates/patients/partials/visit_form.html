@@ -14,6 +14,7 @@
             image: '{% url 'patients:visit_image_add' patient.pk %}',
             imageRemove: '{% url 'patients:visit_image_remove' patient.pk %}',
             summarize: '{% url 'patients:visit_summarize' patient.pk %}',
+            aiStatus: '{% url 'patients:visit_ai_status' patient.pk %}',
             manual: '{% url 'patients:visit_manual' patient.pk %}',
             commit: '{% url 'patients:visit_commit' patient.pk %}',
             discard: '{% url 'patients:visit_discard' patient.pk %}'
@@ -100,7 +101,15 @@
                 <span x-text="soapSource === 'ai' ? 'ให้ AI สรุปใหม่' : 'ให้ AI สรุป SOAP'"></span>
             </button>
             <button type="button" class="btn btn-link btn-sm" x-show="canManual && soapSource === 'none'" x-cloak @click="manualSoap()">กรอก SOAP เอง</button>
-            <small class="text-muted">สรุปด้วย Gemini · AI ไม่วินิจฉัยโรค</small>
+            <small class="text-muted" x-show="soapMode !== 'queue'">สรุปด้วย Gemini · AI ไม่วินิจฉัยโรค</small>
+            <small class="text-muted" x-show="soapMode === 'queue'" x-cloak>รูป: Gemini บรรยาย · SOAP: เครื่อง AI ในคลินิก · AI ไม่วินิจฉัยโรค</small>
+        </div>
+        <div class="alert alert-info small mt-3 mb-0" x-show="waitingAi" x-cloak role="status" aria-live="polite">
+            <i class="fas fa-spinner fa-spin me-1"></i> <span x-text="waitingText"></span>
+        </div>
+        <div class="small mt-3 p-2 rounded-2 bg-light" x-show="imageNotes" x-cloak>
+            <div class="fw-semibold mb-1"><i class="fas fa-robot me-1"></i> AI บรรยายรูป <span class="text-muted fw-normal fst-italic">— ถอดโดย AI ยังไม่ผ่านการตรวจทางคลินิก</span></div>
+            <div style="white-space: pre-line;" x-text="imageNotes"></div>
         </div>
     </section>
 

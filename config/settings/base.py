@@ -215,6 +215,9 @@ LINE_BOT_LINK_ENABLED = os.environ.get('LINE_BOT_LINK_ENABLED', 'false').lower()
 LINE_BOT_IDLE_MINUTES = int(os.environ.get('LINE_BOT_IDLE_MINUTES', '60'))
 # ถอดข้อความเสียงใน LINE ด้วย AI ภายนอก (ส่งเสียงจริงออกไปโดยไม่ลบข้อมูลระบุตัวตน จึงปิดไว้จนกว่าคลินิกอนุมัติ)
 LINE_VOICE_TRANSCRIBE_ENABLED = os.environ.get('LINE_VOICE_TRANSCRIBE_ENABLED', 'false').lower() == 'true'
+# ให้ AI ภายนอก (Gemini) บรรยายรูป/วิดีโอจาก LINE เป็นข้อความเก็บในรอบแชท เพื่อเข้า SOAP (รูปเบลอหน้าก่อน วิดีโอส่งทั้งไฟล์)
+# ปิดไว้จนกว่าคลินิกอนุมัติ เช่นเดียวกับการถอดเสียง
+LINE_MEDIA_DESCRIBE_ENABLED = os.environ.get('LINE_MEDIA_DESCRIBE_ENABLED', 'false').lower() == 'true'
 # อีเมล (OTP ยืนยันตัวตนผ่าน LINE) ใช้ SMTP ของ Hostinger: ตั้งค่าใน .env
 # ถ้าไม่ตั้ง EMAIL_HOST จะพิมพ์อีเมลออก console (ใช้ตอนพัฒนา)
 EMAIL_HOST = os.environ.get('EMAIL_HOST', '')
@@ -254,6 +257,15 @@ AI_SERVICE_URL = os.environ.get('AI_SERVICE_URL', 'http://127.0.0.1:8090')
 # ผู้ให้บริการที่ใช้ร่าง SOAP (ต้องตรงกับ AI service) ใช้ตรวจงบก่อนเรียก
 AI_SOAP_PROVIDER = os.environ.get('AI_SOAP_PROVIDER', 'groq').strip().lower()
 # ให้บอท LINE ถามต่อด้วย AI (ใช้งบ) ปิดไว้เป็นค่าเริ่มต้น
+
+# คิวงาน AI ให้เครื่อง AI ในคลินิกมาหยิบ (docs/AI_WORKER_ARCHITECTURE.md)
+# direct = เว็บเรียก ai_service ตรง (แบบเดิม) | queue = สร้างงานในคิว รอ worker ในคลินิก
+AI_SOAP_MODE = os.environ.get('AI_SOAP_MODE', 'direct').strip().lower()
+# รหัสลับของ worker: ไม่ตั้งหรือสั้นกว่า 32 ตัวอักษร = API ของ worker ปฏิเสธทุกคำขอ (fail closed)
+AI_WORKER_TOKEN = os.environ.get('AI_WORKER_TOKEN', '').strip()
+AI_JOB_STALE_MINUTES = int(os.environ.get('AI_JOB_STALE_MINUTES', '10') or 10)
+AI_JOB_MAX_ATTEMPTS = int(os.environ.get('AI_JOB_MAX_ATTEMPTS', '3') or 3)
+AI_WORKER_OFFLINE_SECONDS = int(os.environ.get('AI_WORKER_OFFLINE_SECONDS', '90') or 90)
 
 # Blanks LLM provider keys during tests so the suite never calls paid APIs
 TEST_RUNNER = 'config.test_runner.OfflineAITestRunner'

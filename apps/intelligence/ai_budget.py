@@ -35,6 +35,8 @@ def budget_thb(provider: str) -> Optional[Decimal]:
 
 
 def estimate_cost_thb(provider: str, prompt_tokens: int, completion_tokens: int) -> Optional[Decimal]:
+    if (provider or '').strip().lower() == 'ollama':
+        return Decimal('0')
     price_in = _env_decimal(f'AI_PRICE_THB_PER_1M_INPUT_{provider.upper()}')
     price_out = _env_decimal(f'AI_PRICE_THB_PER_1M_OUTPUT_{provider.upper()}')
     if price_in is None or price_out is None:
@@ -49,7 +51,9 @@ def month_spend_thb(provider: str) -> Decimal:
 
 
 def check_budget(provider: str) -> Tuple[bool, str]:
-    """เรียกก่อนใช้ LLM: งบเดือนนี้หมดแล้วหรือยัง"""
+    """เรียกก่อนใช้ LLM: งบเดือนนี้หมดแล้วหรือยัง (Local Ollama ไม่จำกัดงบ)"""
+    if (provider or '').strip().lower() == 'ollama':
+        return True, ''
     cap = budget_thb(provider)
     if cap is None:
         return True, ''

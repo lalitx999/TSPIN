@@ -11,6 +11,7 @@ LINE webhooks are received by Django directly, not by this service.
 
 import os
 import re
+import sys
 import json
 import asyncio
 import logging
@@ -61,8 +62,26 @@ KNOWLEDGE_STORE: Dict[str, Any] = {
     'modules': [],
     'txt_snippets': [],
     'clinic_info': [],
+    'cdss_brain': None,
 }
 CLINIC_INFO_FILE = Path(__file__).resolve().parent / 'knowledge' / 'clinic_info.md'
+
+
+def _import_cdss():
+    """Import local cdss package, adding CDSS_PACKAGE_DIR to sys.path if configured."""
+    try:
+        import cdss
+        return cdss
+    except ImportError:
+        pkg_dir = config.CDSS_PACKAGE_DIR
+        if pkg_dir and os.path.isdir(pkg_dir) and pkg_dir not in sys.path:
+            sys.path.insert(0, pkg_dir)
+            try:
+                import cdss
+                return cdss
+            except ImportError as exc:
+                logger.warning(f"Could not import cdss from {pkg_dir}: {exc}")
+    return None
 
 
 def load_knowledge():
@@ -99,6 +118,22 @@ def load_knowledge():
                     current_chunk = []
             if current_chunk:
                 KNOWLEDGE_STORE['txt_snippets'].append("".join(current_chunk))
+
+    cdss = _import_cdss()
+    if cdss:
+        data_dir = config.CDSS_DATA_DIR or cdss.DATA_FOLDER
+        cache_file = config.CDSS_BRAIN_CACHE_FILE or cdss.BRAIN_CACHE_FILE
+        if os.path.exists(cache_file) or os.path.isdir(data_dir):
+            try:
+                docs = cdss.load_knowledge_files(data_dir)
+                if docs or os.path.exists(cache_file):
+                    KNOWLEDGE_STORE['cdss_brain'] = cdss.build_knowledge_brain(
+                        docs,
+                        force_rebuild=False,
+                        cache_file=cache_file,
+                    )
+            except Exception as exc:
+                logger.warning(f"Failed loading CDSS brain cache: {exc}")
 
 
 def load_clinic_info():
@@ -153,10 +188,12 @@ async def health_check():
             "m5_sanitizer_ready": True,
             "zero_retention_enforced": config.ZERO_RETENTION_ENABLED,
             "providers_configured": {
+                "ollama": config.is_ollama_available(),
                 "groq": config.is_groq_available(),
                 "deepseek": config.is_deepseek_available(),
                 "gemini": config.is_gemini_available()
-            }
+            },
+            "cdss_brain_loaded": bool(KNOWLEDGE_STORE.get("cdss_brain")),
         }
     }
 
@@ -249,7 +286,17 @@ async def intake_voice_endpoint(
             "sanitized_transcript": None
         }
 
-    # 2. Transcribe via Multimodal Audio Gateway
+    # 2. Transcribe via Multimodal Audio Gateway (blocked in Local 100% mode)
+    if not config.is_media_cloud_enabled():
+        return {
+            "success": True,
+            "simulated": True,
+            "consent_granted": True,
+            "local_only": True,
+            "message": "ปิดการส่งเสียงออกไปยัง Cloud API ในโหมด Local 100% — เก็บไฟล์เสียงไว้ให้แพทย์/พยาบาลฟังโดยตรง",
+            "sanitized_transcript": "",
+        }
+
     prompt = (
         "ถอดเสียงพูดภาษาไทยนี้เป็นข้อความตามคำพูดจริงของผู้พูดอย่างถูกต้อง "
         "ตอบกลับมาเฉพาะคำพูดที่ถอดได้เท่านั้น ห้ามใส่คำนำหน้า คำอธิบาย หัวข้อ รายการสรุป หรือเครื่องหมายคำพูดล้อมรอบ"
@@ -313,6 +360,14 @@ async def intake_lab_endpoint(
         "ตอบเฉพาะ JSON Array เท่านั้น"
     )
     mime_type = file.content_type or "image/jpeg"
+    if not config.is_media_cloud_enabled():
+        return {
+            "success": False,
+            "local_only": True,
+            "error": "CLOUD_VISION_DISABLED_LOCAL_MODE",
+            "message": "ปิดการส่งภาพผลแล็บออกไปยัง Cloud Vision API ในโหมด Local 100% — เก็บภาพเข้ารหัสไว้ให้แพทย์ตรวจโดยตรง",
+            "markers": [],
+        }
     res = await gateway.call_gemini_vision(prompt=prompt, image_bytes=sanitized_bytes, mime_type=mime_type)
 
     raw_text = res.get("content", "[]")
@@ -380,6 +435,14 @@ async def intake_video_endpoint(
         "3. ห้ามวินิจฉัยโรคเด็ดขาด ไม่ระบุว่าคนไข้เป็นโรคอะไร ให้แพทย์ผู้ตรวจเป็นผู้ตัดสินใจ\n"
     )
     mime_type = file.content_type or "video/mp4"
+    if not config.is_media_cloud_enabled():
+        return {
+            "success": False,
+            "local_only": True,
+            "error": "CLOUD_VIDEO_DISABLED_LOCAL_MODE",
+            "message": "ปิดการส่งวิดีโอออกไปยัง Cloud Video API ในโหมด Local 100% — เก็บวิดีโอเข้ารหัสไว้ให้แพทย์ตรวจโดยตรง",
+            "observations": "",
+        }
     res = await gateway.call_gemini_video(prompt=prompt, video_bytes=raw_video_bytes, mime_type=mime_type)
 
     return {
@@ -419,11 +482,13 @@ async def generate_soap_endpoint(
     relevant_axes = library_engine.search_axes(req.complaint, top_k=3)
 
     # 2. Generate structured SOAP
+    cdss_brain = KNOWLEDGE_STORE.get("cdss_brain") or {}
     soap_res = await soap_structurer.generate_soap(
         patient_complaint=req.complaint,
         lab_markers=req.lab_markers,
         video_observations=req.video_observations,
-        relevant_axes=relevant_axes
+        relevant_axes=relevant_axes,
+        domain_axis_product_map=cdss_brain.get("domain_axis_product_map"),
     )
 
     soap_dict = soap_res.get("soap", {})
@@ -496,17 +561,20 @@ def _shrink_image(data: bytes) -> bytes:
 async def visit_soap_endpoint(
     history: str = Form(""),
     vitals: str = Form("{}"),
+    image_notes: str = Form(""),
     images: List[UploadFile] = File(default=[]),
 ):
     """
-    สรุป SOAP จากการซักประวัติที่คลินิกด้วย Gemini เสมอ (ไม่ขึ้นกับ AI_SOAP_PROVIDER)
+    สรุป SOAP จากการซักประวัติที่คลินิก: AI_SOAP_PROVIDER=ollama ใช้ Ollama (ข้อความล้วน) ไม่งั้นใช้ Gemini (ข้อความ + รูป)
     Django ลบข้อมูลระบุตัวตนในข้อความมาก่อน ที่นี่ลบ EXIF และเบลอใบหน้าในรูปซ้ำก่อนส่งออก
+    image_notes = คำบรรยายรูปที่ Gemini ถอดไว้แล้ว (มาจากคิวงานของเครื่อง AI ในคลินิก) ใช้แทนการส่งรูป
     """
     try:
         vitals_data = json.loads(vitals or "{}")
     except ValueError:
         vitals_data = {}
     history = TextDeidentifier.sanitize(history or "")["sanitized_text"].strip()
+    image_notes = TextDeidentifier.sanitize(image_notes or "")["sanitized_text"].strip()
 
     sent_images = []
     for upload in (images or [])[:VISIT_SOAP_MAX_IMAGES]:
@@ -516,7 +584,7 @@ async def visit_soap_endpoint(
         clean, _faces = MediaSanitizer.blur_faces(raw, safety_margin=0.25)
         sent_images.append({"data": _shrink_image(clean), "mime_type": "image/jpeg"})
 
-    if not history and not sent_images:
+    if not history and not sent_images and not image_notes:
         raise HTTPException(status_code=400, detail="ไม่มีข้อมูลซักประวัติ")
 
     vital_lines = [f"- {label}: {vitals_data[key]} {unit}" for key, label, unit in VITAL_LABELS
@@ -526,12 +594,28 @@ async def visit_soap_endpoint(
         f"\n\nข้อความซักประวัติ:\n{history or '(ไม่มีข้อความ มีเฉพาะรูป)'}" +
         f"\n\nจำนวนรูปประกอบ: {len(sent_images)} รูป"
     )
+    if image_notes:
+        user_text += f"\n\nข้อสังเกตจากรูปประกอบ (บรรยายโดย AI ยังไม่ผ่านการตรวจทางคลินิก ใช้ใส่ objective):\n{image_notes}"
 
-    res = await gateway.call_gemini_json(VISIT_SOAP_PROMPT, user_text, images=sent_images,
-                                         temperature=0.2, max_tokens=4096)
-    meta = {"provider": res.get("provider", "gemini"), "model": res.get("model", ""), "usage": res.get("usage", {})}
-    if not res.get("success"):
-        return {"success": False, "error": res.get("error", "GEMINI_FAILED"), **meta}
+    if config.SOAP_PROVIDER in ("ollama", "local"):
+        res = await gateway.call_ollama_chat(
+            messages=[
+                {"role": "system", "content": VISIT_SOAP_PROMPT},
+                {"role": "user", "content": user_text},
+            ],
+            temperature=0.1,
+            max_tokens=2400,
+            json_mode=True,
+        )
+        meta = {"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL), "usage": res.get("usage", {})}
+        if not res.get("success"):
+            return {"success": False, "error": res.get("error", "OLLAMA_FAILED"), **meta}
+    else:
+        res = await gateway.call_gemini_json(VISIT_SOAP_PROMPT, user_text, images=sent_images,
+                                             temperature=0.2, max_tokens=4096)
+        meta = {"provider": res.get("provider", "gemini"), "model": res.get("model", ""), "usage": res.get("usage", {})}
+        if not res.get("success"):
+            return {"success": False, "error": res.get("error", "GEMINI_FAILED"), **meta}
 
     content_raw = str(res.get("content") or "").strip()
     try:
@@ -565,9 +649,49 @@ async def visit_soap_endpoint(
         "soap": soap,
         "images_sent": len(sent_images),
         "guardrail": {"status": guarded["guardrail_status"], "redacted_violations": guarded["violated_patterns"]},
-        "gateway": f"gemini:{meta['model']}",
+        "gateway": f"{meta['provider']}:{meta['model']}",
         **meta,
     }
+
+
+VISIT_IMAGE_DESCRIBE_PROMPT = """คุณช่วยพยาบาลบันทึกสิ่งที่เห็นในรูปประกอบการซักประวัติของคลินิก
+บรรยายเป็นภาษาไทยสั้น ๆ ทีละรูป ตามที่เห็นจริงเท่านั้น เช่น ตำแหน่ง ขนาดโดยประมาณ สี ลักษณะผื่น/แผล/บวม
+ถ้าเป็นใบผลแล็บหรือเอกสาร ให้คัดชื่อรายการ ค่า และหน่วยตามที่อ่านได้ (อ่านไม่ชัดให้บอกว่าอ่านไม่ชัด)
+ห้ามวินิจฉัยโรค ห้ามแนะนำยา ห้ามเดา
+ตอบเป็น JSON เท่านั้น: {"observations": "รูปที่ 1: ...\nรูปที่ 2: ..."}"""
+
+
+@app.post("/api/ai/visit/describe-images")
+async def visit_describe_images_endpoint(images: List[UploadFile] = File(default=[])):
+    """
+    ขั้นแรกของ SOAP ซักประวัติแบบคิว: ให้ Gemini บรรยายรูปเป็นข้อความ (AI_MEDIA_PROVIDER=gemini)
+    ร่าง SOAP ทำต่อที่เครื่อง AI ในคลินิก ข้อความนี้ยังไม่ผ่านการตรวจทางคลินิก
+    """
+    if not config.is_media_cloud_enabled():
+        return {"success": False, "local_only": True, "error": "CLOUD_VISION_DISABLED", "observations": ""}
+    sent_images = []
+    for upload in (images or [])[:VISIT_SOAP_MAX_IMAGES]:
+        raw = await upload.read()
+        if not raw:
+            continue
+        clean, _faces = MediaSanitizer.blur_faces(raw, safety_margin=0.25)
+        sent_images.append({"data": _shrink_image(clean), "mime_type": "image/jpeg"})
+    if not sent_images:
+        return {"success": True, "observations": "", "images_sent": 0}
+
+    res = await gateway.call_gemini_json(VISIT_IMAGE_DESCRIBE_PROMPT, f"จำนวนรูป: {len(sent_images)} รูป",
+                                         images=sent_images, temperature=0.1, max_tokens=2048)
+    meta = {"provider": res.get("provider", "gemini"), "model": res.get("model", ""), "usage": res.get("usage", {})}
+    if not res.get("success"):
+        return {"success": False, "error": res.get("error", "GEMINI_FAILED"), "observations": "", **meta}
+    raw_text = str(res.get("content") or "").strip()
+    start, end = raw_text.find("{"), raw_text.rfind("}")
+    try:
+        observations = str(json.loads(raw_text[start:end + 1]).get("observations") or "").strip()
+    except Exception:
+        observations = raw_text  # โมเดลตอบเป็นข้อความธรรมดา: ใช้ทั้งก้อน
+    guarded = ClinicalGuardrail.sanitize_and_guard(observations)
+    return {"success": True, "observations": guarded["safe_text"][:4000], "images_sent": len(sent_images), **meta}
 
 
 SUGGEST_AXES_PROMPT = """คุณคือ TSPI Clinical Systems Biology AI Copilot สำหรับคลินิกการแพทย์บูรณาการ ดร.พัทธ์
@@ -636,15 +760,29 @@ async def suggest_axes_endpoint(
         f"กรุณาวิเคราะห์และคืนค่าผลการประเมิน 39 แกนตามข้อกำหนด JSON โดยนำผลตรวจแล็บที่ผิดปกติมาคิดคำนวณและอธิบายใน rationales ด้วย"
     )
 
-    res = await gateway.call_gemini_json(
-        SUGGEST_AXES_PROMPT,
-        user_prompt,
-        temperature=0.2,
-        max_tokens=4096
-    )
-    meta = {"provider": res.get("provider", "gemini"), "model": res.get("model", ""), "usage": res.get("usage", {})}
-    if not res.get("success"):
-        return {"success": False, "error": res.get("error", "GEMINI_FAILED"), **meta}
+    if config.SOAP_PROVIDER in ("ollama", "local") or config.CHAT_PROVIDER in ("ollama", "local"):
+        res = await gateway.call_ollama_chat(
+            messages=[
+                {"role": "system", "content": SUGGEST_AXES_PROMPT},
+                {"role": "user", "content": user_prompt},
+            ],
+            temperature=0.1,
+            max_tokens=3000,
+            json_mode=True,
+        )
+        meta = {"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL), "usage": res.get("usage", {})}
+        if not res.get("success"):
+            return {"success": False, "error": res.get("error", "OLLAMA_FAILED"), **meta}
+    else:
+        res = await gateway.call_gemini_json(
+            SUGGEST_AXES_PROMPT,
+            user_prompt,
+            temperature=0.2,
+            max_tokens=4096
+        )
+        meta = {"provider": res.get("provider", "gemini"), "model": res.get("model", ""), "usage": res.get("usage", {})}
+        if not res.get("success"):
+            return {"success": False, "error": res.get("error", "GEMINI_FAILED"), **meta}
 
     content_raw = str(res.get("content") or "").strip()
     try:
@@ -687,7 +825,7 @@ async def suggest_axes_endpoint(
         "suggested_scores": scores,
         "rationales": data.get("rationales") or {},
         "summary_insight": data.get("summary_insight") or "",
-        "gateway": f"gemini:{meta['model']}",
+        "gateway": f"{meta['provider']}:{meta['model']}",
         **meta,
     }
 
@@ -1290,7 +1428,7 @@ async def assistant_chat_endpoint(req: AssistantChatRequest):
     ]
     conv_messages.append({"role": "user", "content": f"{patient_block}<ความรู้>\n{knowledge}\n</ความรู้>\n\nคำถาม: {question}"})
 
-    if sent_images:
+    if sent_images and config.CHAT_PROVIDER not in ("ollama", "local"):
         res = await gateway.call_gemini_chat(system_prompt, conv_messages, images=sent_images, temperature=0.2, max_tokens=1500)
     else:
         res = await gateway.call_chat(config.CHAT_PROVIDER, messages=[{"role": "system", "content": system_prompt}, *conv_messages], temperature=0.2, max_tokens=1500)
@@ -1430,7 +1568,7 @@ async def line_chat_endpoint(req: LineChatRequest):
     ]
     conv_messages.append({"role": "user", "content": f"{patient_block}<ความรู้>\n{knowledge}\n</ความรู้>\n\nผู้ป่วย: {question}"})
 
-    if sent_images:
+    if sent_images and config.CHAT_PROVIDER not in ("ollama", "local"):
         res = await gateway.call_gemini_chat(LINE_CHAT_SYSTEM_PROMPT, conv_messages, images=sent_images, temperature=0.3, max_tokens=1200)
     else:
         res = await gateway.call_chat(config.CHAT_PROVIDER, messages=[{"role": "system", "content": LINE_CHAT_SYSTEM_PROMPT}, *conv_messages], temperature=0.3, max_tokens=1200)
@@ -1493,7 +1631,16 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
     user_prompt = f"ข้อมูลเวชระเบียนจริง:\n{req.patient_summary[:5500]}\n\nความเห็นแพทย์: {req.doctor_notes[:800]}"
 
     raw_content = ""
-    if config.is_gemini_available():
+    if config.SOAP_PROVIDER in ("ollama", "local") and config.is_ollama_available():
+        res = await gateway.call_ollama_chat(
+            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+            temperature=0.1,
+            max_tokens=3200,
+            json_mode=True,
+        )
+        if res.get("success"):
+            raw_content = res.get("content", "")
+    elif config.is_gemini_available():
         res = await gateway.call_gemini_json(f"{system_prompt}\n\n{user_prompt}")
         if res.get("success"):
             raw_content = res.get("content", "")
@@ -1527,6 +1674,174 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
         logger.warning(f"Failed parsing AI composed report JSON: {exc}")
 
     return {"success": False, "reason": "invalid_json"}
+
+
+class CDSSQueryRequest(BaseModel):
+    query: str = Field(..., description="คำถามโครงสร้างคลังความรู้ หรือเคส/โจทย์ที่ต้องการร่างตัวเลือก")
+
+
+@app.post("/api/ai/cdss/query")
+async def cdss_query_endpoint(req: CDSSQueryRequest):
+    """
+    Local 100% CDSS Query Endpoint (Ollama qwen2.5:14b, num_ctx=8192).
+    Separates structural knowledge questions from clinical case option reports,
+    enforces strict grounding and ClinicalGuardrail checks.
+    """
+    cdss = _import_cdss()
+    brain_data = KNOWLEDGE_STORE.get("cdss_brain")
+    if not cdss or not brain_data:
+        raise HTTPException(status_code=503, detail="CDSS knowledge brain is not loaded")
+
+    q_text = req.query.strip()
+    if not q_text:
+        raise HTTPException(status_code=400, detail="query must not be empty")
+
+    mode = cdss.classify_query_mode(q_text)
+    relevant = cdss.retrieve_relevant_chunks(q_text, brain_data.get("chunks", []), top_k=5 if mode == "structure" else (3 if mode == "general" else 4))
+    evidence_block = "\n\n".join(
+        f"[ไฟล์: {c['source']} | ส่วนที่ {c['chunk_id']}]\n{c['text']}"
+        for c in relevant
+    )
+    structural_summary = "\n".join(brain_data.get("structural_index", "").splitlines()[:25])
+    domain_map = brain_data.get("domain_axis_product_map", "")
+    brain_map = brain_data.get("brain_map", "")
+
+    if mode == "structure":
+        sys_prompt = (
+            "คุณคือผู้ช่วยตอบคำถามจากคลังความรู้และสมองความรู้ที่สร้างไว้ "
+            "กติกาการทำงานอย่างเคร่งครัด:\n"
+            "1. ความแม่นยำตามคลังความรู้ (Strict Grounding): อ้างอิงเฉพาะข้อมูลที่มีอยู่ในไฟล์คลังความรู้จริง "
+            "(โครงสร้าง 12 Domains, 39 Biological Axes, 42 Product Categories และกติกาการอ่าน/แหล่งข้อมูล) "
+            "ห้ามแต่งชื่อ Domain หรือ Axis ขึ้นมาเอง ห้ามย้าย Axis ข้าม Domain โดยพลการ "
+            "และห้ามสร้างป้ายกำกับสถานะ (เช่น ตรงขอบเขต / อนุมาน—ยังไม่ยืนยัน / ระบุในแกนโดยตรง) ที่ไม่มีปรากฏในไฟล์ต้นฉบับสำหรับรายการนั้น\n"
+            "2. ห้ามตอบห้วนหรือให้มาเฉพาะหัวข้อใหญ่โดยไม่มีรายละเอียด — ต้องแจกแจงชื่อเต็ม ขอบเขต/รายละเอียดย่อย "
+            "ตัวเลข/จำนวน เงื่อนไข/ข้อจำกัด และระบุชื่อไฟล์/ส่วนอ้างอิงให้ชัดเจนทุกประเด็น\n"
+            "3. หากข้อมูลในส่วนใดไม่มีในคลังความรู้ ให้ระบุว่า 'ไม่พบข้อมูลในคลังความรู้'\n"
+            "4. ห้ามใช้ฟอร์มอาการผู้ป่วยหรือซักถามประวัติคนไข้กับคำถามเชิงโครงสร้างคลังความรู้ และตอบเป็นภาษาไทยที่สุภาพ"
+        )
+        digests_block = "\n\n".join(brain_data.get("file_digests", []))
+        usr_prompt = (
+            f"=== ภาพรวมโครงสร้าง ===\n{structural_summary}\n\n"
+            f"=== ผังความสัมพันธ์ 12 Domain <-> Axis <-> หมวดผลิตภัณฑ์ ===\n{domain_map}\n\n"
+            f"=== แผนที่สมองความรู้หลัก ===\n{brain_map[:2000]}\n\n"
+            f"=== สรุปรายไฟล์ ===\n{digests_block[:6000]}\n\n"
+            f"=== หลักฐานจากไฟล์ที่เกี่ยวข้อง ===\n{evidence_block}\n\n"
+            f"=== คำถาม (จงตอบให้ละเอียด ครบถ้วน ตรงตามผังต้นฉบับ และระบุแหล่งอ้างอิง) ===\n{q_text}"
+        )
+        res = await gateway.call_ollama_chat(
+            messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": usr_prompt}],
+            temperature=0.05,
+            max_tokens=3500,
+        )
+        return {
+            "success": bool(res.get("success")),
+            "mode": "structure",
+            "answer": res.get("content", ""),
+            "provider": res.get("provider", "ollama"),
+            "model": res.get("model", config.OLLAMA_MODEL),
+            "usage": res.get("usage", {}),
+        }
+
+    if mode == "general":
+        clean_q = cdss.sanitize_case_text(TextDeidentifier.sanitize(q_text)["sanitized_text"])
+        matched_entries = cdss.select_matching_map_entries(clean_q, domain_map, max_items=5)
+        g_sys = (
+            "คุณคือผู้ช่วยอัจฉริยะประจำระบบ TSPI Clinical CDSS (12 Domains, 39 Biological Axes, 42 Product Categories)\n"
+            "หน้าที่ของคุณคือพูดคุย สอบถาม-ตอบทั่วไป และอธิบายข้อมูลเฉพาะในขอบเขตงานของระบบคลินิก TSPI เท่านั้น\n\n"
+            "กติกาการทำงาน:\n"
+            "1. ขอบเขตที่ตอบได้: โครงสร้าง 12 Domains / 39 Biological Axes / 42 หมวดผลิตภัณฑ์, กติกาการอ่านตาราง, "
+            "รายละเอียดผลิตภัณฑ์ในคลังความรู้, วิธีใช้งานระบบ CDSS และหลักการดูแลสุขภาพ/งานเอกสารคลินิกเบื้องต้น\n"
+            "2. หากถามเรื่องนอกขอบเขต (เช่น เขียนโค้ดทั่วไป, การเมือง, หุ้น, ข่าวบันเทิง) ให้ปฏิเสธอย่างสุภาพสั้นๆ\n"
+            "3. ห้ามแต่งชื่อ DOMAIN/Axis ใหม่ ห้ามสร้างป้ายสถานะที่ไม่มีในต้นฉบับ ห้ามวินิจฉัยโรค และห้ามสั่งจ่ายยา\n"
+            "4. ไม่ต้องใช้ฟอร์มรายงานอาการผู้ป่วย 4 หัวข้อ ตอบเป็นภาษาไทยเท่านั้น และห้ามแทรกภาษาจีนเด็ดขาด"
+        )
+        g_usr = (
+            f"=== รายการจากผังความสัมพันธ์ที่เกี่ยวข้อง ===\n{matched_entries}\n\n"
+            f"=== หลักฐานจากไฟล์ที่เกี่ยวข้อง ===\n{evidence_block}\n\n"
+            f"=== ข้อความ/คำถามทั่วไปจากผู้ใช้ ===\n{clean_q}"
+        )
+        res = await gateway.call_ollama_chat(
+            messages=[{"role": "system", "content": g_sys}, {"role": "user", "content": g_usr}],
+            temperature=0.1,
+            max_tokens=2000,
+        )
+        safe_reply = ClinicalGuardrail.sanitize_glossary_typos(res.get("content", ""))
+        return {
+            "success": bool(res.get("success")),
+            "mode": "general",
+            "answer": safe_reply,
+            "provider": res.get("provider", "ollama"),
+            "model": res.get("model", config.OLLAMA_MODEL),
+            "usage": res.get("usage", {}),
+        }
+
+    sanitized_case = cdss.sanitize_case_text(TextDeidentifier.sanitize(q_text)["sanitized_text"])
+    matched_entries = cdss.select_matching_map_entries(sanitized_case, domain_map, max_items=6)
+    locked_skeleton = cdss.build_locked_axis_skeleton(matched_entries)
+    sys_prompt = (
+        "คุณคือผู้ช่วยเรียบเรียงข้อมูลเบื้องต้นสำหรับแพทย์ (Medical Documentation Assistant) "
+        "หน้าที่ของคุณมีเพียงรวบรวมข้อมูลที่ได้รับ เทียบกับ [ผังความสัมพันธ์ 12 Domain <-> Axis <-> หมวดผลิตภัณฑ์], "
+        "[สมองความรู้] และ [หลักฐานจากเอกสาร] แล้วจัดทำเป็น 'รายงานตัวเลือกประกอบการพิจารณา' อย่างละเอียด ครบถ้วน และรอบคอบ เพื่อช่วยงานแพทย์\n\n"
+        "กติกาเหล็กที่ห้ามฝ่าฝืน:\n"
+        "1. ห้ามฟันธงการวินิจฉัยโรค ห้ามสั่งจ่ายยา และห้ามระบุคำสั่งรักษาเด็ดขาด\n"
+        "2. ความแม่นยำตามคลังความรู้ (Strict Grounding): อ้างอิงเฉพาะข้อมูลที่มีในฐานความรู้และหลักฐานจากเอกสารจริง "
+        "(12 Domains, 39 Biological Axes, 42 Product Categories) ต้องแยกแยะให้ชัดเจนระหว่าง 3 ระดับคือ "
+        "(ก) DOMAIN 1–12, (ข) Axis 1–39 และ (ค) หมวดผลิตภัณฑ์ — ห้ามนำชื่อหมวดผลิตภัณฑ์หรือคำที่แต่งขึ้นเองมาตั้งเป็นชื่อ DOMAIN หรือ Axis "
+        "ห้ามย้าย Axis ข้าม Domain โดยพลการ และห้ามสร้างป้ายกำกับสถานะ (เช่น ตรงขอบเขต / อนุมาน—ยังไม่ยืนยัน / ระบุในแกนโดยตรง) ที่ไม่มีในไฟล์ต้นฉบับ\n"
+        "3. ห้ามตอบห้วนหรือให้มาแค่หัวข้อสั้นๆ — ต้องอธิบายแต่ละหัวข้อให้ละเอียด ระบุชื่อเต็ม ขอบเขต/รายละเอียดย่อย "
+        "เงื่อนไข/สถานะตามเอกสารจริง และระบุชื่อไฟล์/ส่วนอ้างอิงให้ชัดเจนทุกประเด็น\n"
+        "4. หากข้อมูลใดไม่มีในคลังความรู้รองรับ ให้ระบุชัดเจนว่า 'ไม่พบข้อมูลในคลังความรู้'\n"
+        "5. แพทย์เป็นผู้ตัดสินใจขั้นสุดท้ายเสมอ และต้องมีข้อความกำชับทั้งส่วนหัวและส่วนท้ายของรายงานทุกครั้ง\n"
+        "6. ตอบเป็นภาษาไทยเท่านั้น ชัดเจน เป็นระเบียบ ห้ามเขียนซ้ำ แปล หรือแทรกภาษาจีนเด็ดขาด\n\n"
+        "รูปแบบรายงานที่ต้องใช้:\n"
+        "[เอกสารประกอบการวิเคราะห์เบื้องต้น — ไม่ใช่คำวินิจฉัยทางการแพทย์]\n"
+        "1. สรุปข้อมูล/อาการที่ได้รับ (แจกแจงรายละเอียดและจุดที่ยังไม่ครบถ้วน):\n"
+        "2. แนวทางและตัวเลือกที่สอดคล้องกับคลังความรู้ (อธิบายเหตุผล ความเชื่อมโยงกับ Domain/Axis/หมวดผลิตภัณฑ์ตามผังต้นฉบับ เงื่อนไข/สถานะตามเอกสาร และระบุชื่อไฟล์/ส่วนอ้างอิงทุกข้อ):\n"
+        "3. ข้อควรระวัง / ข้อจำกัดตามข้อมูลที่มี (รวมถึงข้อจำกัดของข้อมูลในคลังความรู้ กติกาการอ่านตาราง และการห้ามวินิจฉัย/สั่งจ่ายยา):\n"
+        "4. ข้อมูลเพิ่มเติมที่ควรซักถามหรือตรวจสอบต่อ:\n"
+        "หมายเหตุสำคัญ: เอกสารฉบับนี้จัดทำโดยระบบ AI เพื่อประกอบการพิจารณาและลดภาระงานเอกสารเบื้องต้นเท่านั้น "
+        "การวินิจฉัยโรค การเลือกแนวทางการรักษา และการตัดสินใจขั้นสุดท้ายขึ้นอยู่กับดุลยพินิจของแพทย์ผู้ทำการรักษาแต่เพียงผู้เดียว"
+    )
+    usr_prompt = (
+        f"=== โครงหัวข้อ DOMAIN และ Axis ที่ล็อกตามผังต้นฉบับ (ห้ามแก้หรือแต่งชื่อนอกเหนือจากนี้) ===\n{locked_skeleton}\n\n"
+        f"=== สมองความรู้หลัก ===\n{brain_map[:1800]}\n\n"
+        f"=== หลักฐานจากไฟล์ที่เกี่ยวข้อง ===\n{evidence_block}\n\n"
+        f"=== เคส / โจทย์ที่ต้องการให้เรียบเรียงตัวเลือกอย่างละเอียด ===\n{sanitized_case}\n\n"
+        "คำสั่งสำคัญ: จงตอบเป็นภาษาไทยเท่านั้นตามรูปแบบ 4 หัวข้อ (1. สรุปข้อมูล/อาการที่ได้รับ, "
+        "2. แนวทางและตัวเลือกที่สอดคล้องกับคลังความรู้, "
+        "3. ข้อควรระวัง / ข้อจำกัดตามข้อมูลที่มี, 4. ข้อมูลเพิ่มเติมที่ควรซักถามหรือตรวจสอบต่อ)\n"
+        "กติกาล็อกโครงหัวข้อ (ห้ามฝ่าฝืน): ในหัวข้อ 2 ต้องใช้ชื่อ DOMAIN และ Axis ตาม [โครงหัวข้อ DOMAIN และ Axis ที่ล็อกตามผังต้นฉบับ] ด้านบนเท่านั้น "
+        "ห้ามแก้หรือแต่งชื่อ DOMAIN / Axis ใหม่ ห้ามนำชื่อหมวดผลิตภัณฑ์มาตั้งเป็นชื่อ DOMAIN หรือ Axis "
+        "และให้เติมเฉพาะความเชื่อมโยงกับข้อมูลในเคส สถานะตามตาราง และ [ไฟล์: ... | ส่วนที่ ...] จากหลักฐาน"
+    )
+    res = await gateway.call_ollama_chat(
+        messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": usr_prompt}],
+        temperature=0.05,
+        max_tokens=3600,
+    )
+    cleaned_glossary = ClinicalGuardrail.sanitize_glossary_typos(res.get("content", ""))
+    guarded = ClinicalGuardrail.sanitize_and_guard(cleaned_glossary)
+    domain_checked = ClinicalGuardrail.validate_domain_axis_grounding(
+        guarded["safe_text"],
+        official_domains=axis_registry.OFFICIAL_12_DOMAINS,
+        official_axes=axis_registry.OFFICIAL_39_AXES,
+        csv_domain_titles=getattr(axis_registry, "CSV_DOMAIN_TITLES", None),
+        matched_entries=matched_entries,
+    )
+    safe_report = cdss.ensure_clinical_disclaimers(domain_checked["safe_text"])
+    return {
+        "success": bool(res.get("success")),
+        "mode": "case_options",
+        "answer": safe_report,
+        "guardrail": {
+            "status": "FLAGGED" if (guarded["guardrail_status"] == "FLAGGED" or not domain_checked["is_grounded"]) else "PASS",
+            "redacted_violations": guarded["violated_patterns"],
+            "domain_axis_issues": domain_checked["issues"],
+        },
+        "provider": res.get("provider", "ollama"),
+        "model": res.get("model", config.OLLAMA_MODEL),
+        "usage": res.get("usage", {}),
+    }
 
 
 if __name__ == "__main__":

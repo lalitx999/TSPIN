@@ -3,6 +3,8 @@ Models for AI Physician Assistant, Clinical Copilot, and Artifact Review Gates (
 Enforces Anti-Hallucination Grounding, Immutable Artifact Reviews, and Pillar 15 Safety Gates.
 """
 
+import uuid
+
 from django.db import models
 from django.conf import settings
 
@@ -216,3 +218,58 @@ class KnowledgeDocument(models.Model):
 
     def tag_list(self):
         return [t.strip() for t in (self.tags or '').split(',') if t.strip()]
+
+
+class AIJob(models.Model):
+    """
+    คิวงาน AI ที่ให้เครื่อง AI ในคลินิก (worker) มาหยิบไปทำ
+
+    เว็บบน VPS ไม่รัน AI เอง: กดปุ่มแล้วสร้างงานในตารางนี้ worker ในคลินิกเชื่อมต่อออกมาหยิบงาน
+    ผ่าน /ai-worker/ แล้วส่งผลกลับ ดู docs/AI_WORKER_ARCHITECTURE.md
+    payload เก็บเฉพาะข้อมูลที่ลบตัวตนแล้ว (ไม่มีชื่อ/HN) เพราะถูกส่งออกไปนอกเซิร์ฟเวอร์
+    """
+
+    class Kind(models.TextChoices):
+        INTAKE_SOAP = 'intake_soap', 'ร่าง SOAP จากรอบซักประวัติ'
+        VISIT_SOAP = 'visit_soap', 'ร่าง SOAP จากการซักประวัติที่คลินิก'
+        AXES_SUGGEST = 'axes_suggest', 'ร่างคะแนน 39 แกนจากการตรวจล่าสุด'
+
+    class Status(models.TextChoices):
+        QUEUED = 'queued', 'รอคิว'
+        RUNNING = 'running', 'กำลังทำ'
+        DONE = 'done', 'เสร็จ'
+        FAILED = 'failed', 'ไม่สำเร็จ'
+        CANCELLED = 'cancelled', 'ยกเลิก'
+
+    PENDING_STATUSES = (Status.QUEUED, Status.RUNNING)
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    kind = models.CharField(max_length=32, choices=Kind.choices)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED, db_index=True)
+    box = models.ForeignKey('clinical.Box', on_delete=models.CASCADE, related_name='ai_jobs', null=True, blank=True)
+    # งานที่ไม่ผูกกล่อง (เช่น ร่าง 39 แกน) ผูกกับคนไข้แทน — ไม่ส่งออกไปกับ payload
+    patient = models.ForeignKey('patients.Patient', on_delete=models.CASCADE, related_name='ai_jobs', null=True,
+                                blank=True)
+    payload = models.JSONField(default=dict, blank=True)
+    result = models.JSONField(default=dict, blank=True)
+    error = models.CharField(max_length=255, blank=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='ai_jobs')
+    worker_id = models.CharField(max_length=64, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        app_label = 'intelligence'
+        db_table = 'ai_jobs'
+        ordering = ['created_at']
+        indexes = [models.Index(fields=['status', 'created_at'], name='ai_jobs_status_created_idx')]
+
+    def __str__(self):
+        return f"AIJob {self.kind} [{self.status}] {self.id}"
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status in self.PENDING_STATUSES

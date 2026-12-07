@@ -32,7 +32,7 @@ OFFICIAL_39_AXES = {
     20: "Endothelial Function",
     21: "Vascular Remodeling & Microcirculation",
     22: "Thrombosis–Hemostasis",
-    23: "Hemodynamics & Arterial Elasticity",
+    23: "Hemodynamics & Arterial Elasticity",  # หมายเหตุ CSV: Axis 12 มีข้อความ D. Hemostasis & Hemorrhage Control ปะปนในต้นฉบับ — คงไว้ที่ Axis 12 ตามต้นฉบับและทำเครื่องหมายรอยืนยัน ไม่ย้ายมา Axis 22 โดยพลการ
     24: "Wound Healing (Internal + External)",
     25: "Fibrosis & ECM Remodeling",
     26: "Stem Cell & Hematopoiesis",
@@ -64,6 +64,13 @@ OFFICIAL_12_DOMAINS = {
     10: "Neurological",
     11: "Organ Axis",
     12: "Oncology & System-Level Regulation",
+}
+
+# ชื่อหัวข้อ Domain ที่ปรากฏในตาราง 4 CSVs (กรณีต่างจาก PDF master ของ EMR ใช้เทียบอ้างอิงเท่านั้น)
+CSV_DOMAIN_TITLES = {
+    4: "Detoxification & Cellular Defense",
+    10: "Neurological Regulation",
+    11: "Organ Resilience",
 }
 
 # แกนแรกและแกนสุดท้ายของแต่ละโดเมน

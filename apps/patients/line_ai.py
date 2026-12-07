@@ -120,11 +120,62 @@ def transcribe(audio: bytes, content_type: str) -> str:
 
 
 def _set_transcript(box: Box, message_id: str, transcript: str) -> None:
-    contents = dict(box.contents or {})
-    contents['messages'] = [{**m, 'text': transcript} if m.get('external_id') == message_id else m
-                            for m in contents.get('messages', [])]
-    box.contents = contents
-    box.save(update_fields=['contents', 'signature'])
+    # อ่านกล่องใหม่ใต้ล็อก: ข้อความ/รูปอื่นอาจต่อเข้ากล่องระหว่างที่ AI กำลังถอด (ไม่ให้เขียนทับกัน)
+    from django.db import transaction
+    with transaction.atomic():
+        locked = Box.objects.select_for_update().filter(pk=box.pk).first()
+        if locked is None:
+            return
+        contents = dict(locked.contents or {})
+        contents['messages'] = [{**m, 'text': transcript} if m.get('external_id') == message_id else m
+                                for m in contents.get('messages', [])]
+        locked.contents = contents
+        locked.save(update_fields=['contents', 'signature'])
+    box.contents = locked.contents
+
+
+# Gemini รับไฟล์แบบ inline ได้จำกัด: วิดีโอใหญ่กว่านี้เก็บไว้ให้แพทย์ดูเอง
+MAX_DESCRIBE_VIDEO_BYTES = 18 * 1024 * 1024
+
+
+def describe_media(box_id, message_id: str, kind: str, data: bytes, content_type: str) -> None:
+    """รูป/วิดีโอจาก LINE: ให้ Gemini บรรยายเป็นข้อความเก็บในรอบแชท (เข้า SOAP พร้อมป้าย "ถอดโดย AI ยังไม่ผ่านการตรวจทางคลินิก")"""
+    _run_in_background(_describe_media, box_id, message_id, kind, data, content_type)
+
+
+def _describe_media(box_id, message_id: str, kind: str, data: bytes, content_type: str) -> None:
+    try:
+        text = describe(kind, data, content_type)
+        if not text:
+            return
+        box = Box.objects.filter(pk=box_id).first()
+        if box:
+            _set_transcript(box, message_id, text)
+    except Exception as e:
+        logger.error(f"[LINE AI] Failed to describe {kind}: {e}", exc_info=True)
+
+
+def describe(kind: str, data: bytes, content_type: str) -> str:
+    """คืนคำบรรยายจาก ai_service ('' ถ้าบรรยายไม่ได้/ปิดอยู่/ไฟล์ใหญ่เกิน)"""
+    if kind == 'image':
+        url, files, form = '/api/ai/visit/describe-images', {'images': ('line.jpg', data, content_type or 'image/jpeg')}, None
+    elif kind == 'video':
+        if len(data) > MAX_DESCRIBE_VIDEO_BYTES:
+            return ''
+        url, files, form = '/api/intake/video', {'file': ('line.mp4', data, content_type or 'video/mp4')}, \
+            {'consent_granted': 'true'}
+    else:
+        return ''
+    try:
+        response = httpx.post(f"{settings.AI_SERVICE_URL}{url}", files=files, data=form,
+                              headers={'X-Internal-Token': settings.INTERNAL_API_TOKEN}, timeout=120.0)
+        result = response.json() if response.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError) as e:
+        logger.warning(f"[LINE AI] Describe {kind} failed: {e}")
+        return ''
+    if not result.get('success'):
+        return ''
+    return services_intake.sanitize_media_text(str(result.get('observations') or ''))
 
 
 def _over_daily_limit(line_user_id: str) -> bool:
@@ -198,7 +249,7 @@ def _ask_ai(line_user: LineUser, patient, text: str, box_id=None, images_b64=Non
             f"{settings.AI_SERVICE_URL}/api/ai/line/chat",
             json=payload,
             headers={'X-Internal-Token': settings.INTERNAL_API_TOKEN},
-            timeout=60.0 if images_b64 else 45.0,
+            timeout=120.0,
         )
         data = response.json() if response.status_code == 200 else {}
     except (httpx.HTTPError, ValueError) as e:

@@ -37,6 +37,19 @@ class ClinicalGuardrail:
     # Trade-off: False Positive = 0%, Recall >= 70%
     CALIBRATED_SIMILARITY_THRESHOLD: float = 0.70
 
+    GLOSSARY_REPLACEMENTS: Dict[str, str] = {
+        "มหาสมบัติ": "ตับ (ตรวจสอบข้อความต้นฉบับว่าหมายถึงตับหรือคำใดกันแน่)",
+    }
+
+    @classmethod
+    def sanitize_glossary_typos(cls, text: str) -> str:
+        """Replace known garbled clinical terms before/after LLM inference."""
+        cleaned = text or ""
+        for bad_term, replacement in cls.GLOSSARY_REPLACEMENTS.items():
+            if bad_term in cleaned:
+                cleaned = cleaned.replace(bad_term, replacement)
+        return cleaned.strip()
+
     @classmethod
     def check_forbidden_assertions(cls, text: str) -> Tuple[bool, List[str]]:
         """
@@ -163,4 +176,63 @@ class ClinicalGuardrail:
             "verified_citations": verified_citations,
             "unverified_citations": unverified_citations,
             "guardrail_status": "PASS" if not has_violations and not unverified_citations else "FLAGGED"
+        }
+
+    @classmethod
+    def validate_domain_axis_grounding(
+        cls,
+        text: str,
+        official_domains: Dict[int, str],
+        official_axes: Dict[int, str],
+        csv_domain_titles: Optional[Dict[int, str]] = None,
+        matched_entries: str = "",
+    ) -> Dict[str, Any]:
+        """
+        Deterministic post-check verifying that any cited DOMAIN (1-12) or Axis (1-39)
+        matches the canonical TSPI registry / CSV map. Flags invented or mismatched items.
+        """
+        def _norm(val: str) -> str:
+            return re.sub(r"[^a-z0-9ก-๙]+", " ", (val or "").lower()).strip()
+
+        issues: List[str] = []
+        for m in re.finditer(r"\bDOMAIN\s*(\d+)\s*[:：\-]\s*([^\n\r\(\*]+)", text or "", flags=re.IGNORECASE):
+            d_num = int(m.group(1))
+            d_name = m.group(2).strip()
+            if d_num not in official_domains:
+                issues.append(f"พบ 'DOMAIN {d_num}: {d_name}' ซึ่งไม่มีในคลังความรู้ (มีเฉพาะ DOMAIN 1–{len(official_domains)})")
+            else:
+                allowed = [official_domains[d_num]]
+                if csv_domain_titles and d_num in csv_domain_titles:
+                    allowed.append(csv_domain_titles[d_num])
+                if not any(_norm(a) in _norm(d_name) or _norm(d_name) in _norm(a) for a in allowed):
+                    issues.append(f"ชื่อ 'DOMAIN {d_num}: {d_name}' ไม่ตรงกับต้นฉบับ ('DOMAIN {d_num}: {allowed[0]}')")
+
+        for m in re.finditer(r"\bAxis\s*(\d+)\s*(?:[:：\-]\s*([^\n\r\(\*<]+)|\(([^)\n\r]+)\))", text or "", flags=re.IGNORECASE):
+            a_num = int(m.group(1))
+            a_name = (m.group(2) or m.group(3) or "").strip()
+            if a_num not in official_axes:
+                issues.append(f"พบ 'Axis {a_num}: {a_name}' ซึ่งไม่มีในคลังความรู้ (มีเฉพาะ Axis 1–{len(official_axes)})")
+            elif a_name:
+                expected = official_axes[a_num]
+                if _norm(expected) not in _norm(a_name) and _norm(a_name) not in _norm(expected):
+                    issues.append(f"ชื่อ 'Axis {a_num}: {a_name}' ไม่ตรงกับต้นฉบับ ('Axis {a_num}: {expected}')")
+
+        if not issues:
+            return {"safe_text": text, "is_grounded": True, "issues": [], "guardrail_status": "PASS"}
+
+        unique_issues = list(dict.fromkeys(issues))
+        notice_lines = [
+            "[⚠️ หมายเหตุตรวจสอบความถูกต้องตามผังคลังความรู้ (Deterministic Post-check)]",
+            "ตรวจพบการอ้างอิงชื่อหรือเลข DOMAIN / Axis ที่คลาดเคลื่อนจากผังต้นฉบับ 12 Domains / 39 Biological Axes:",
+            *[f"- {it}" for it in unique_issues],
+        ]
+        if matched_entries:
+            notice_lines.append("\nรายการจากผังคลังความรู้ที่ตรงกับบริบทเคสนี้ (อ้างอิงตามต้นฉบับ):")
+            notice_lines.append(matched_entries)
+        safe_text = f"{(text or '').rstrip()}\n\n" + "\n".join(notice_lines)
+        return {
+            "safe_text": safe_text,
+            "is_grounded": False,
+            "issues": unique_issues,
+            "guardrail_status": "FLAGGED",
         }

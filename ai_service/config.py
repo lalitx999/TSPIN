@@ -46,13 +46,38 @@ class BotanyConfig:
     # ไม่มีค่าเริ่มต้น: ต้องระบุชื่อโมเดล OpenAI ที่บัญชีใช้ได้เองใน .env
     OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "").strip()
 
-    # ผู้ให้บริการที่ใช้ร่าง SOAP จากรอบซักประวัติ: groq | openai (Django อ่านค่าเดียวกันเพื่อตรวจงบก่อนเรียก)
-    SOAP_PROVIDER: str = os.getenv("AI_SOAP_PROVIDER", "groq").strip().lower()
-    # ผู้ให้บริการแชทผู้ป่วย (เว็บ/LINE): ค่าเริ่มต้นใช้ gemini ถ้ามีคีย์ เพราะเข้าใจบริบทภาษาไทยหลายรอบแม่นยำกว่า
-    CHAT_PROVIDER: str = (os.getenv("AI_CHAT_PROVIDER", "").strip().lower() or ("gemini" if GEMINI_API_KEY else SOAP_PROVIDER))
+    # Local Ollama (100% Offline Clinic AI)
+    OLLAMA_CHAT_URL: str = os.getenv("OLLAMA_CHAT_URL", "http://localhost:11434/api/chat").strip()
+    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen2.5:14b").strip()
+    OLLAMA_NUM_CTX: int = int(os.getenv("OLLAMA_NUM_CTX", "8192") or 8192)
+    OLLAMA_TIMEOUT: int = int(os.getenv("OLLAMA_TIMEOUT", "120") or 120)
+
+    # Local CDSS Package & Knowledge Paths (env-configurable, no hardcoded dependency)
+    CDSS_PACKAGE_DIR: str = os.getenv("CDSS_PACKAGE_DIR", "").strip()
+    CDSS_DATA_DIR: str = os.getenv("CDSS_DATA_DIR", "").strip()
+    CDSS_BRAIN_CACHE_FILE: str = os.getenv("CDSS_BRAIN_CACHE_FILE", "").strip()
+    CDSS_CASES_DIR: str = os.getenv("CDSS_CASES_DIR", "").strip()
+
+    # ผู้ให้บริการที่ใช้ร่าง SOAP จากรอบซักประวัติ: ollama | groq | openai (ค่าเริ่มต้น ollama เพื่อ Local 100%)
+    SOAP_PROVIDER: str = os.getenv("AI_SOAP_PROVIDER", "ollama").strip().lower()
+    # ผู้ให้บริการแชทผู้ป่วย (เว็บ/LINE): ค่าเริ่มต้น gemini ตามสถาปัตยกรรม LINE วงนอก (docs/AI_WORKER_ARCHITECTURE.md)
+    CHAT_PROVIDER: str = (os.getenv("AI_CHAT_PROVIDER", "gemini").strip().lower() or "gemini")
+
+    # ผู้ถอดสื่อจาก LINE/เว็บ (เสียง รูป วิดีโอ) แยกจากงาน SOAP: gemini | none
+    # gemini = ส่งไฟล์ให้ Gemini API (แบบเสียเงิน) ถอดเป็นข้อความ, none = ไม่ส่งออกเลย เก็บไฟล์ให้บุคลากรเปิดดูเอง
+    MEDIA_PROVIDER: str = (os.getenv("AI_MEDIA_PROVIDER", "gemini").strip().lower() or "gemini")
 
     # Zero-Retention & Privacy Compliance Headers
     ZERO_RETENTION_ENABLED: bool = os.getenv("ZERO_RETENTION_ENABLED", "True").lower() in ("true", "1", "yes")
+
+    @classmethod
+    def is_ollama_available(cls) -> bool:
+        return bool(cls.OLLAMA_CHAT_URL and cls.OLLAMA_MODEL)
+
+    @classmethod
+    def is_media_cloud_enabled(cls) -> bool:
+        """ถอดเสียง/รูป/วิดีโอผ่าน Gemini ได้หรือไม่ (ไม่ผูกกับ SOAP_PROVIDER: SOAP ใช้ Ollama ได้โดยสื่อยังใช้ Gemini)"""
+        return cls.MEDIA_PROVIDER == "gemini"
 
     @classmethod
     def is_gemini_available(cls) -> bool:

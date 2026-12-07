@@ -98,10 +98,32 @@ def visit_summarize_view(request: HttpRequest, patient_id: int) -> JsonResponse:
     if not form.is_valid():
         return _fail('กรุณากรอกสัญญาณชีพให้ครบและถูกต้องก่อน', errors=form.error_list(), fields=list(form.errors))
     try:
-        soap = services_visit.summarize(box, form.vitals(), request.user)
+        queued, soap = services_visit.request_summary(box, form.vitals(), request.user)
     except VisitError as exc:
         return _fail(str(exc), status=502, can_manual=True)
+    if queued:
+        from intelligence import ai_jobs
+        return JsonResponse({'ok': True, 'queued': True, 'box_id': str(box.id),
+                             'image_notes': box.contents.get('image_notes', ''),
+                             'worker_online': ai_jobs.is_worker_online()})
     return JsonResponse({'ok': True, 'soap': soap, 'gateway': (box.contents.get('ai_meta') or {}).get('gateway', '')})
+
+
+@clinical_staff_required
+def visit_ai_status_view(request: HttpRequest, patient_id: int) -> JsonResponse:
+    """สถานะงานร่าง SOAP ในคิว (ร่างของผู้ใช้คนนี้เท่านั้น) ส่งร่างกลับไปด้วยเมื่อเสร็จ"""
+    from intelligence import ai_jobs
+    patient = get_object_or_404(Patient, pk=patient_id)
+    try:
+        box = _draft(request, patient)
+    except VisitError as exc:
+        return _fail(str(exc), status=404)
+    job = ai_jobs.latest_job_for_box(box)
+    data = ai_jobs.job_status_payload(job)
+    if job is not None and job.status == job.Status.DONE and (box.contents or {}).get('soap_source') == 'ai':
+        data['soap'] = box.contents.get('soap', {})
+        data['gateway'] = (box.contents.get('ai_meta') or {}).get('gateway', '')
+    return JsonResponse({'ok': True, **data})
 
 
 @require_POST

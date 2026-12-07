@@ -25,6 +25,7 @@ urlpatterns = [
     path('patients/<int:patient_id>/visit/image/', views_visit.visit_image_add_view, name='visit_image_add'),
     path('patients/<int:patient_id>/visit/image/remove/', views_visit.visit_image_remove_view, name='visit_image_remove'),
     path('patients/<int:patient_id>/visit/summarize/', views_visit.visit_summarize_view, name='visit_summarize'),
+    path('patients/<int:patient_id>/visit/ai-status/', views_visit.visit_ai_status_view, name='visit_ai_status'),
     path('patients/<int:patient_id>/visit/manual/', views_visit.visit_manual_view, name='visit_manual'),
     path('patients/<int:patient_id>/visit/commit/', views_visit.visit_commit_view, name='visit_commit'),
     path('patients/<int:patient_id>/visit/discard/', views_visit.visit_discard_view, name='visit_discard'),

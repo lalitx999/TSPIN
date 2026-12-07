@@ -41,6 +41,7 @@ urlpatterns = [
     path('reports/<int:analysis_id>/preview/', views_report.report_preview_html_view, name='report_preview'),
     path('reports/<int:analysis_id>/raw/', views_report.report_raw_html_view, name='report_raw_html'),
     path('reports/<int:analysis_id>/ai-generate/', views_report.report_ai_generate_action, name='report_ai_generate'),
+    path('reports/<int:analysis_id>/ai-status/', views_report.report_ai_status_view, name='report_ai_status'),
     path('reports/<int:analysis_id>/pdf/', views_report.report_download_pdf_view, name='report_pdf'),
     path('reports/<int:pk>/download-pdf/', views_report.report_download_pdf_view, name='report_download_pdf'),
     path('reports/<int:analysis_id>/signoff/', views_report.report_signoff_action_view, name='report_signoff'),

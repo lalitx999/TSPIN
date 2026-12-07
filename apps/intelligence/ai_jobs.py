@@ -33,13 +33,18 @@ def enqueue_intake_soap(box, user, payload: Dict[str, Any]) -> AIJob:
     return enqueue(AIJob.Kind.INTAKE_SOAP, box, user, payload)
 
 
-def enqueue(kind: str, box, user, payload: Dict[str, Any], patient=None) -> AIJob:
+def enqueue(kind: str, box, user, payload: Dict[str, Any], patient=None, analysis=None) -> AIJob:
     """
     สร้างงานของกล่องนี้ ถ้ามีงานชนิดเดียวกันค้างอยู่: งานที่ยังรอคิวอัปเดตข้อมูลเป็นชุดล่าสุด
     (เช่น แก้ประวัติแล้วกดใหม่) ส่วนงานที่เครื่อง AI กำลังทำอยู่ใช้งานเดิม (กดซ้ำไม่เข้าคิวซ้ำ)
     """
     with transaction.atomic():
-        target = {'box': box} if box is not None else {'patient': patient, 'box__isnull': True}
+        if box is not None:
+            target = {'box': box}
+        elif analysis is not None:
+            target = {'analysis': analysis}
+        else:
+            target = {'patient': patient, 'box__isnull': True, 'analysis__isnull': True}
         existing = (AIJob.objects.select_for_update()
                     .filter(kind=kind, status__in=AIJob.PENDING_STATUSES, **target)
                     .first())
@@ -48,7 +53,8 @@ def enqueue(kind: str, box, user, payload: Dict[str, Any], patient=None) -> AIJo
                 existing.payload = payload
                 existing.save(update_fields=['payload'])
             return existing
-        job = AIJob.objects.create(kind=kind, box=box, patient=patient or getattr(box, 'patient', None),
+        job = AIJob.objects.create(kind=kind, box=box, analysis=analysis,
+                                   patient=patient or getattr(box, 'patient', None) or getattr(analysis, 'patient', None),
                                    payload=payload, requested_by=user)
     AuditLog.objects.create(user=user, action='AI_JOB_QUEUED', model='AIJob', object_id=str(job.id),
                             changes={'kind': job.kind, 'box_id': str(box.id) if box else '',
@@ -174,6 +180,8 @@ def complete(job_id, worker_id: str, data: Dict[str, Any]) -> Tuple[bool, str]:
                                                 gateway_label=gateway_label)
         ok = soap is not None
         error = '' if ok else 'ร่างใช้ไม่ได้ หรือร่างซักประวัติถูกบันทึก/ทิ้งไปแล้ว'
+    elif job.kind == AIJob.Kind.REPORT_COMPOSE and job.analysis_id and data.get('success'):
+        ok, error = _apply_report(job, data, gateway_label)
     elif job.kind == AIJob.Kind.AXES_SUGGEST and data.get('success'):
         axes = clean_axes_result(data)
         if axes:
@@ -223,6 +231,52 @@ def clean_axes_result(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 rationales[str(int(key))] = text.strip()[:600]
     return {'suggested_scores': scores, 'rationales': rationales,
             'summary_insight': str(data.get('summary_insight') or '')[:1500]}
+
+
+REPORT_KEYS = ('physician', 'patient', 'multiomics')
+
+
+def clean_report_result(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """ตรวจรูปแบบรายงานจาก worker: ต้องมีฉบับแพทย์และฉบับคนไข้เป็นรายการบท ({title, content})"""
+    editions = data.get('editions')
+    if not isinstance(editions, dict):
+        return None
+    cleaned = {}
+    for key in REPORT_KEYS:
+        chapters = editions.get(key)
+        cleaned[key] = [ch for ch in chapters if isinstance(ch, dict)] if isinstance(chapters, list) else []
+    if not cleaned['physician'] or not cleaned['patient']:
+        return None
+    return cleaned
+
+
+def _apply_report(job: AIJob, data: Dict[str, Any], gateway_label: str):
+    """ใส่รายงานจากเครื่อง AI แทนฉบับไม่ใช้ AI — ไม่แตะรายงานที่อนุมัติ/ส่งมอบแล้ว (ห้ามแก้ย้อนหลัง)"""
+    from clinical.models import AnalysisRecord
+    from clinical.services.report_ai import PrecisionReportAIWriter
+    editions = clean_report_result(data)
+    if editions is None:
+        return False, 'รายงานจากเครื่อง AI อ่านไม่ได้ (ไม่มีฉบับแพทย์/คนไข้) ยังใช้ฉบับไม่ใช้ AI'
+    with transaction.atomic():
+        analysis = AnalysisRecord.objects.select_for_update().filter(pk=job.analysis_id).first()
+        if analysis is None:
+            return False, 'ไม่พบรายงาน'
+        if analysis.status in ('approved', 'released'):
+            return False, 'รายงานอนุมัติแล้วระหว่างรอ AI ไม่เขียนทับ'
+        final = PrecisionReportAIWriter.finalize_editions(
+            editions, bool(job.payload.get('has_omics')), 'ai_local')
+        if not final['multiomics']:
+            final['multiomics'] = (analysis.ai_editions_json or {}).get('multiomics', [])  # ใช้ฉบับเดิมถ้า AI ไม่เขียน
+        final['gateway'] = gateway_label
+        analysis.ai_editions_json = final
+        analysis.save(update_fields=['ai_editions_json'])
+    AuditLog.objects.create(user=job.requested_by, action='REPORT_AI_EDITIONS_APPLIED', model='AnalysisRecord',
+                            object_id=str(job.analysis_id), changes={'gateway': gateway_label})
+    return True, ''
+
+
+def latest_report_job(analysis) -> Optional[AIJob]:
+    return AIJob.objects.filter(analysis=analysis, kind=AIJob.Kind.REPORT_COMPOSE).order_by('-created_at').first()
 
 
 def latest_axes_job(patient) -> Optional[AIJob]:

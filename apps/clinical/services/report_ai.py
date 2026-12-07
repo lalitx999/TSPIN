@@ -178,9 +178,7 @@ class PrecisionReportAIWriter:
         สร้างเนื้อหาทั้ง 3 ฉบับ (physician, patient, multiomics) พร้อม Metadata
         พยายามเรียก FastAPI AI Service ก่อน หากไม่พร้อมใช้จะสังเคราะห์จาก Grounded Snapshot ทันที
         """
-        snap = cls.extract_patient_clinical_snapshot(patient, scores_dict, doctor_notes=doctor_summary)
-        summary_text = cls.deidentify_for_ai(cls._build_prompt_summary(snap), patient)
-        notes_for_ai = cls.deidentify_for_ai(doctor_summary or '', patient)
+        snap, ai_payload = cls.build_ai_payload(patient, scores_dict, doctor_summary)
 
         editions_data = None
         generated_by = "grounded_deterministic"
@@ -195,11 +193,7 @@ class PrecisionReportAIWriter:
                         headers["X-Internal-Token"] = token
                     resp = httpx.post(
                         f"{ai_url}/api/v1/reports/compose",
-                        json={
-                            "patient_summary": summary_text,
-                            "has_omics": snap['has_omics'],
-                            "doctor_notes": notes_for_ai,
-                        },
+                        json=ai_payload,
                         headers=headers,
                         timeout=25.0,
                     )
@@ -213,22 +207,49 @@ class PrecisionReportAIWriter:
 
         if not editions_data:
             editions_data = cls._build_grounded_editions(snap)
+        return cls.finalize_editions(editions_data, snap['has_omics'], generated_by)
 
-        # บังคับ Sanitize เนื้อหาฉบับคนไข้เสมอตาม Pillar 15 Patient Safety Barrier
-        sanitized_patient_chapters = []
-        for ch in editions_data.get('patient', []):
-            if not isinstance(ch, dict):
-                continue
-            sanitized_patient_chapters.append({
-                'title': ClinicalInvariantValidator.sanitize_patient_prose(str(ch.get('title', ''))),
-                'content': ClinicalInvariantValidator.sanitize_patient_prose(str(ch.get('content', ''))),
-            })
+    @classmethod
+    def build_ai_payload(cls, patient, scores_dict: Dict[int, Optional[int]], doctor_summary: str = ""):
+        """ข้อมูลที่ส่งให้ AI เขียนรายงาน (ลบตัวตนแล้ว) ใช้ทั้งแบบเรียกตรงและแบบคิว คืน (snapshot, payload)"""
+        snap = cls.extract_patient_clinical_snapshot(patient, scores_dict, doctor_notes=doctor_summary)
+        payload = {
+            "patient_summary": cls.deidentify_for_ai(cls._build_prompt_summary(snap), patient),
+            "has_omics": bool(snap['has_omics']),
+            "doctor_notes": cls.deidentify_for_ai(doctor_summary or '', patient),
+        }
+        return snap, payload
+
+    @classmethod
+    def grounded_editions(cls, patient, scores_dict: Dict[int, Optional[int]], doctor_summary: str = "") -> Dict[str, Any]:
+        """รายงาน 3 ฉบับแบบไม่ใช้ AI (ใช้ทันทีระหว่างรอเครื่อง AI ในคลินิก)"""
+        snap = cls.extract_patient_clinical_snapshot(patient, scores_dict, doctor_notes=doctor_summary)
+        return cls.finalize_editions(cls._build_grounded_editions(snap), snap['has_omics'], "grounded_deterministic")
+
+    @staticmethod
+    def finalize_editions(editions_data: Dict[str, Any], has_omics: bool, generated_by: str) -> Dict[str, Any]:
+        """จัดรูปแบบบททุกฉบับเป็น {title, content} ข้อความ และ sanitize ฉบับคนไข้เสมอ (Pillar 15)"""
+        from ai_service.soap import soap_field_text
+
+        def chapters(key: str, patient_safe: bool = False) -> List[Dict[str, str]]:
+            out = []
+            for ch in editions_data.get(key) or []:
+                if not isinstance(ch, dict):
+                    continue
+                title = soap_field_text(ch.get('title'))[:300]
+                content = soap_field_text(ch.get('content'))[:8000]
+                if patient_safe:
+                    title = ClinicalInvariantValidator.sanitize_patient_prose(title)
+                    content = ClinicalInvariantValidator.sanitize_patient_prose(content)
+                if title or content:
+                    out.append({'title': title, 'content': content})
+            return out
 
         return {
-            'physician': editions_data.get('physician', []),
-            'patient': sanitized_patient_chapters,
-            'multiomics': editions_data.get('multiomics', []),
-            'omics_available': snap['has_omics'],
+            'physician': chapters('physician'),
+            'patient': chapters('patient', patient_safe=True),
+            'multiomics': chapters('multiomics'),
+            'omics_available': bool(has_omics),
             'generated_by': generated_by,
             'generated_at': timezone.now().isoformat(),
         }

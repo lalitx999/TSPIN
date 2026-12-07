@@ -158,9 +158,16 @@ class Worker:
 
     def run_axes_suggest(self, payload: dict) -> dict:
         """ร่างคะแนน 39 แกนจาก SOAP/สัญญาณชีพ/ผลแล็บล่าสุด (payload ลบตัวตนมาแล้วจาก VPS)"""
+        return self._post_local_json('/api/ai/clinical/suggest-axes', payload)
+
+    def run_report_compose(self, payload: dict) -> dict:
+        """เขียน Precision Report 3 ฉบับ (แพทย์/คนไข้/Omics) จากสรุปเวชระเบียนที่ลบตัวตนแล้ว ใช้เวลานาน 1–3 นาที"""
+        return self._post_local_json('/api/v1/reports/compose', payload)
+
+    def _post_local_json(self, path: str, payload: dict) -> dict:
         started = time.monotonic()
         status, data = http_json(
-            f"{self.cfg.local_ai_url}/api/ai/clinical/suggest-axes",
+            f"{self.cfg.local_ai_url}{path}",
             data=payload,
             headers={'X-Internal-Token': self.cfg.local_ai_token},
             timeout=self.cfg.job_timeout,
@@ -206,6 +213,8 @@ class Worker:
                 result = self.run_visit_soap(job.get('payload') or {})
             elif kind == 'axes_suggest':
                 result = self.run_axes_suggest(job.get('payload') or {})
+            elif kind == 'report_compose':
+                result = self.run_report_compose(job.get('payload') or {})
             else:
                 result = {'success': False, 'error': f'worker ไม่รู้จักงานชนิด {kind}'}
         except (urllib.error.URLError, OSError, ValueError) as e:

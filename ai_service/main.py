@@ -1630,34 +1630,23 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
 
     user_prompt = f"ข้อมูลเวชระเบียนจริง:\n{req.patient_summary[:5500]}\n\nความเห็นแพทย์: {req.doctor_notes[:800]}"
 
-    raw_content = ""
-    if config.SOAP_PROVIDER in ("ollama", "local") and config.is_ollama_available():
-        res = await gateway.call_ollama_chat(
-            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            temperature=0.1,
-            max_tokens=3200,
-            json_mode=True,
-        )
-        if res.get("success"):
-            raw_content = res.get("content", "")
-    elif config.is_gemini_available():
-        res = await gateway.call_gemini_json(f"{system_prompt}\n\n{user_prompt}")
-        if res.get("success"):
-            raw_content = res.get("content", "")
-    elif config.is_groq_available() or config.is_openai_available():
-        provider = "openai" if config.is_openai_available() else "groq"
-        res = await gateway.call_chat(
-            provider=provider,
-            messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-            temperature=0.2,
-            max_tokens=3200,
-            json_mode=True,
-        )
-        if res.get("success"):
-            raw_content = res.get("content", "")
-
+    # รายงานคือข้อมูลทางคลินิก: เขียนด้วย AI ในเครื่อง (Ollama บนเครื่อง AI ในคลินิก) เท่านั้น
+    # ไม่ถอยไป Gemini/Groq/OpenAI — ถ้าไม่มี Ollama ให้ Django ใช้ฉบับไม่ใช้ AI (docs/DEVELOPMENT_PLAN_2026-12.md E1c)
+    if not (config.SOAP_PROVIDER in ("ollama", "local") and config.is_ollama_available()):
+        return {"success": False, "reason": "local_llm_required"}
+    res = await gateway.call_ollama_chat(
+        messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
+        temperature=0.1,
+        # 3 ฉบับใช้ token มาก แต่คง num_ctx เท่างานอื่น (OLLAMA_NUM_CTX): เปลี่ยนขนาดทำให้ Ollama โหลดโมเดลใหม่
+        # และบน RTX 3060 (12 GB) ลอง 12288 แล้ว CUDA ล่ม — prompt ~2–3k token จึงเหลือที่ให้ตอบ ~5k
+        max_tokens=5000,
+        json_mode=True,
+    )
+    meta = {"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL),
+            "usage": res.get("usage", {})}
+    raw_content = res.get("content", "") if res.get("success") else ""
     if not raw_content:
-        return {"success": False, "reason": "no_llm_available"}
+        return {"success": False, "reason": res.get("error", "no_llm_output"), **meta}
 
     try:
         clean = raw_content.strip()
@@ -1667,13 +1656,18 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
             clean = clean[3:]
         if clean.endswith("```"):
             clean = clean[:-3]
-        parsed = json.loads(clean.strip())
-        if all(k in parsed and isinstance(parsed[k], list) for k in ("physician", "patient", "multiomics")):
-            return {"success": True, "editions": parsed, "has_omics": req.has_omics}
+        clean = clean.strip()
+        start, end = clean.find("{"), clean.rfind("}")
+        parsed = json.loads(clean[start:end + 1] if start != -1 and end > start else clean)
+        # ฉบับแพทย์และคนไข้ต้องมี ฉบับ Omics ถ้าไม่มี Django ใช้ฉบับไม่ใช้ AI แทน
+        if isinstance(parsed, dict) and all(isinstance(parsed.get(k), list) and parsed.get(k)
+                                            for k in ("physician", "patient")):
+            parsed.setdefault("multiomics", [])
+            return {"success": True, "editions": parsed, "has_omics": req.has_omics, **meta}
     except Exception as exc:
         logger.warning(f"Failed parsing AI composed report JSON: {exc}")
 
-    return {"success": False, "reason": "invalid_json"}
+    return {"success": False, "reason": "invalid_json", **meta}
 
 
 class CDSSQueryRequest(BaseModel):

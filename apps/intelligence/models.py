@@ -233,6 +233,7 @@ class AIJob(models.Model):
         INTAKE_SOAP = 'intake_soap', 'ร่าง SOAP จากรอบซักประวัติ'
         VISIT_SOAP = 'visit_soap', 'ร่าง SOAP จากการซักประวัติที่คลินิก'
         AXES_SUGGEST = 'axes_suggest', 'ร่างคะแนน 39 แกนจากการตรวจล่าสุด'
+        REPORT_COMPOSE = 'report_compose', 'เขียน Precision Report 3 ฉบับ'
 
     class Status(models.TextChoices):
         QUEUED = 'queued', 'รอคิว'
@@ -250,6 +251,9 @@ class AIJob(models.Model):
     # งานที่ไม่ผูกกล่อง (เช่น ร่าง 39 แกน) ผูกกับคนไข้แทน — ไม่ส่งออกไปกับ payload
     patient = models.ForeignKey('patients.Patient', on_delete=models.CASCADE, related_name='ai_jobs', null=True,
                                 blank=True)
+    # รายงานที่งานนี้เขียนให้ (REPORT_COMPOSE) — อยู่ฝั่งเซิร์ฟเวอร์เท่านั้น ไม่ส่งไปเครื่อง AI
+    analysis = models.ForeignKey('clinical.AnalysisRecord', on_delete=models.CASCADE, related_name='ai_jobs',
+                                 null=True, blank=True)
     payload = models.JSONField(default=dict, blank=True)
     result = models.JSONField(default=dict, blank=True)
     error = models.CharField(max_length=255, blank=True)

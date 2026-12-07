@@ -21,6 +21,19 @@ from clinical.reports import PrecisionReportGenerator
 from clinical.services.report_generator import ReportGeneratorService
 from clinical.services.report_ai import PrecisionReportAIWriter
 from clinical.invariants import ClinicalInvariantValidator
+from django.conf import settings
+from django.http import JsonResponse
+
+
+def _queue_mode() -> bool:
+    return getattr(settings, 'AI_SOAP_MODE', 'direct') == 'queue'
+
+
+def _queue_report_ai(analysis, user, scores_dict, doctor_summary):
+    """โหมดคิว: ส่งข้อมูล (ลบตัวตนแล้ว) ให้เครื่อง AI ในคลินิกเขียนรายงาน ผลมาแทนฉบับไม่ใช้ AI ทีหลัง"""
+    from intelligence import ai_jobs
+    _snap, payload = PrecisionReportAIWriter.build_ai_payload(analysis.patient, scores_dict, doctor_summary)
+    return ai_jobs.enqueue(ai_jobs.AIJob.Kind.REPORT_COMPOSE, None, user, payload, analysis=analysis)
 
 
 @clinical_staff_required
@@ -89,7 +102,10 @@ def report_create_view(request, patient_id):
         use_ai = request.POST.get('use_ai', '1') == '1'
 
         ai_editions = {}
-        if use_ai:
+        if use_ai and _queue_mode():
+            # ใช้ฉบับไม่ใช้ AI ไปก่อน แล้วให้เครื่อง AI ในคลินิกเขียนทับเมื่อเสร็จ
+            ai_editions = PrecisionReportAIWriter.grounded_editions(patient, snapshot_scores, doctor_summary)
+        elif use_ai:
             ai_editions = PrecisionReportAIWriter.compose_three_editions(
                 patient=patient,
                 scores_dict=snapshot_scores,
@@ -133,7 +149,12 @@ def report_create_view(request, patient_id):
             user_agent=request.META.get('HTTP_USER_AGENT', '')[:500]
         )
 
-        messages.success(request, f"สร้างรายงานการแพทย์แม่นยำ 3 ฉบับสำหรับ {patient.full_name} เรียบร้อยแล้ว")
+        if use_ai and _queue_mode() and status not in ('approved', 'released'):
+            _queue_report_ai(analysis, request.user, snapshot_scores, doctor_summary)
+            messages.success(request, f"สร้างรายงานสำหรับ {patient.full_name} แล้ว (ฉบับไม่ใช้ AI) "
+                                      "กำลังส่งให้เครื่อง AI ในคลินิกเขียน จะแทนที่ให้เองเมื่อเสร็จ")
+        else:
+            messages.success(request, f"สร้างรายงานการแพทย์แม่นยำ 3 ฉบับสำหรับ {patient.full_name} เรียบร้อยแล้ว")
         return redirect('clinical:report_preview', analysis_id=analysis.pk)
 
     return render(request, 'clinical/reports/report_create.html', {
@@ -176,7 +197,30 @@ def report_preview_html_view(request, analysis_id):
         'has_ai_editions': bool(editions.get('physician') or editions.get('patient') or editions.get('multiomics')),
         'omics_available': bool(editions.get('omics_available')),
         'generated_by': editions.get('generated_by', ''),
+        'ai_gateway': editions.get('gateway', ''),
+        'ai_job': _pending_report_job(analysis),
+        'ai_worker_online': _worker_online() if _queue_mode() else None,
     })
+
+
+def _pending_report_job(analysis):
+    if not _queue_mode():
+        return None
+    from intelligence import ai_jobs
+    return ai_jobs.latest_report_job(analysis)
+
+
+def _worker_online() -> bool:
+    from intelligence import ai_jobs
+    return ai_jobs.is_worker_online()
+
+
+@clinical_staff_required
+def report_ai_status_view(request, analysis_id):
+    """สถานะงานเขียนรายงานในคิว (ไม่มีเนื้อหาทางคลินิก) ให้หน้าดูรายงานถามซ้ำระหว่างรอ"""
+    from intelligence import ai_jobs
+    analysis = get_object_or_404(AnalysisRecord, pk=analysis_id)
+    return JsonResponse(ai_jobs.job_status_payload(ai_jobs.latest_report_job(analysis)))
 
 
 @clinical_staff_required
@@ -216,15 +260,19 @@ def report_ai_generate_action(request, analysis_id):
             except (TypeError, ValueError):
                 continue
 
-        ai_editions = PrecisionReportAIWriter.compose_three_editions(
-            patient=analysis.patient,
-            scores_dict=scores_dict,
-            doctor_summary=analysis.doctor_summary or "",
-            use_ai=True,
-        )
-        analysis.ai_editions_json = ai_editions
-        analysis.save(update_fields=['ai_editions_json'])
-        messages.success(request, "AI ได้เขียนเนื้อหารายงานทั้ง 3 ฉบับ (แพทย์ / คนไข้ / Multi-Omics) เรียบร้อยแล้ว")
+        if _queue_mode():
+            _queue_report_ai(analysis, request.user, scores_dict, analysis.doctor_summary or "")
+            messages.info(request, "ส่งให้เครื่อง AI ในคลินิกเขียนรายงานใหม่แล้ว ใช้เวลาประมาณ 1–3 นาที หน้านี้จะโหลดใหม่เองเมื่อเสร็จ")
+        else:
+            ai_editions = PrecisionReportAIWriter.compose_three_editions(
+                patient=analysis.patient,
+                scores_dict=scores_dict,
+                doctor_summary=analysis.doctor_summary or "",
+                use_ai=True,
+            )
+            analysis.ai_editions_json = ai_editions
+            analysis.save(update_fields=['ai_editions_json'])
+            messages.success(request, "AI ได้เขียนเนื้อหารายงานทั้ง 3 ฉบับ (แพทย์ / คนไข้ / Multi-Omics) เรียบร้อยแล้ว")
 
     elif action == 'save_edits':
         editions = dict(analysis.ai_editions_json or {})

@@ -513,3 +513,109 @@ class SoapNormalizeTests(TestCase):
         self.assertFalse(data['is_fallback'])
         self.assertIn('สมดุลกลูโคสบกพร่อง', data['soap']['assessment'])
         self.assertEqual(data['soap']['plan'], 'ตรวจ HbA1c')
+
+
+@override_settings(AI_SOAP_MODE='queue', AI_WORKER_TOKEN=WORKER_TOKEN, AI_JOB_STALE_MINUTES=10,
+                   AI_JOB_MAX_ATTEMPTS=3, AI_WORKER_OFFLINE_SECONDS=90)
+class ReportQueueTests(TestCase):
+    """Precision Report แบบคิว (E1): สร้างฉบับไม่ใช้ AI ทันที แล้วเครื่อง AI ในคลินิกเขียนทับเมื่อเสร็จ"""
+
+    def setUp(self):
+        from clinical.models import BiologicalRecord
+        from patients.models import PatientHistory
+        cache.clear()
+        self.doctor = User.objects.create_user(username='doc_rq', password='DocPass2026!x', role=User.Role.DOCTOR)
+        self.patient = Patient.objects.create(hn='HN-RQ-7', first_name='มานพ', last_name='ศรีสุข', phone='0861234567')
+        PatientHistory.objects.create(patient=self.patient, doctor=self.doctor, subjective='คุณมานพ ปวดเข่า',
+                                      objective='FBS 130', assessment='กลูโคสบกพร่อง', plan='ตรวจ HbA1c')
+        BiologicalRecord.objects.create(patient=self.patient, doctor=self.doctor, axis_5=82, axis_27=70)
+        self.client.force_login(self.doctor)
+
+    def _create_report(self, status='draft'):
+        with patch('clinical.services.report_ai.httpx.post') as direct:
+            resp = self.client.post(reverse('clinical:report_create', args=[self.patient.pk]),
+                                    {'doctor_summary': 'นัดคุณมานพติดตาม', 'status': status, 'use_ai': '1'})
+        direct.assert_not_called()  # โหมดคิว: ไม่เรียก AI ตรงจาก VPS
+        from clinical.models import AnalysisRecord
+        return resp, AnalysisRecord.objects.get(patient=self.patient)
+
+    def _worker(self, url, body):
+        return self.client.post(url, data=json.dumps(body), content_type='application/json',
+                                HTTP_X_WORKER_TOKEN=WORKER_TOKEN)
+
+    def _editions(self):
+        return {'physician': [{'title': 'บทที่ 1', 'content': ['[MEASURED] FBS 130', '[DERIVED] AXIS_5 82/100']}],
+                'patient': [{'title': 'สรุปสำหรับคุณ', 'content': 'ระดับน้ำตาลค่อนข้างสูง AXIS_5 ได้ 82/100'}],
+                'multiomics': []}
+
+    def test_create_uses_grounded_report_then_queues_deidentified_job(self):
+        resp, analysis = self._create_report()
+        self.assertEqual(analysis.ai_editions_json['generated_by'], 'grounded_deterministic')
+        self.assertTrue(analysis.ai_editions_json['physician'])
+        job = AIJob.objects.get()
+        self.assertEqual(job.kind, AIJob.Kind.REPORT_COMPOSE)
+        self.assertEqual(job.analysis, analysis)
+        sent = json.dumps(job.payload, ensure_ascii=False)
+        for secret in ('มานพ', 'ศรีสุข', 'HN-RQ-7', '0861234567'):
+            self.assertNotIn(secret, sent)
+        self.assertIn('FBS 130', sent)
+        page = self.client.get(reverse('clinical:report_preview', args=[analysis.pk]))
+        self.assertContains(page, 'รอคิวเครื่อง AI ในคลินิก')
+
+    def test_approved_report_is_not_queued(self):
+        _, analysis = self._create_report(status='approved')
+        self.assertFalse(AIJob.objects.exists())
+
+    def test_worker_result_replaces_editions_and_sanitizes_patient_edition(self):
+        _, analysis = self._create_report()
+        job = self._worker(reverse('ai_worker:claim'), {'worker_id': 'clinic-gpu-1'}).json()['job']
+        self.assertEqual(job['kind'], 'report_compose')
+        self._worker(reverse('ai_worker:result', args=[job['id']]),
+                     {'worker_id': 'clinic-gpu-1', 'success': True, 'editions': self._editions(),
+                      'model': 'qwen2.5:14b'})
+        analysis.refresh_from_db()
+        eds = analysis.ai_editions_json
+        self.assertEqual(eds['generated_by'], 'ai_local')
+        self.assertEqual(eds['gateway'], 'local:qwen2.5:14b')
+        self.assertIn('- [MEASURED] FBS 130', eds['physician'][0]['content'])  # รายการ -> ข้อความ
+        self.assertNotIn('AXIS_5', eds['patient'][0]['content'])  # ฉบับคนไข้ถูก sanitize
+        self.assertTrue(eds['multiomics'])  # AI ไม่เขียน Omics -> คงฉบับเดิม
+        self.assertEqual(AIJob.objects.get().status, AIJob.Status.DONE)
+
+    def test_result_does_not_overwrite_approved_report(self):
+        _, analysis = self._create_report()
+        job = self._worker(reverse('ai_worker:claim'), {'worker_id': 'clinic-gpu-1'}).json()['job']
+        type(analysis).objects.filter(pk=analysis.pk).update(status='approved')
+        self._worker(reverse('ai_worker:result', args=[job['id']]),
+                     {'worker_id': 'clinic-gpu-1', 'success': True, 'editions': self._editions()})
+        analysis.refresh_from_db()
+        self.assertEqual(analysis.ai_editions_json['generated_by'], 'grounded_deterministic')
+        self.assertEqual(AIJob.objects.get().status, AIJob.Status.FAILED)
+
+    def test_result_without_patient_edition_is_rejected(self):
+        _, analysis = self._create_report()
+        job = self._worker(reverse('ai_worker:claim'), {'worker_id': 'clinic-gpu-1'}).json()['job']
+        self._worker(reverse('ai_worker:result', args=[job['id']]),
+                     {'worker_id': 'clinic-gpu-1', 'success': True, 'editions': {'physician': [{'title': 'x', 'content': 'y'}]}})
+        self.assertEqual(AIJob.objects.get().status, AIJob.Status.FAILED)
+
+    def test_regenerate_queues_again_and_status_endpoint(self):
+        _, analysis = self._create_report()
+        AIJob.objects.update(status=AIJob.Status.DONE)
+        self.client.post(reverse('clinical:report_ai_generate', args=[analysis.pk]), {'action': 'regenerate'})
+        self.assertEqual(AIJob.objects.filter(status=AIJob.Status.QUEUED).count(), 1)
+        data = self.client.get(reverse('clinical:report_ai_status', args=[analysis.pk])).json()
+        self.assertEqual(data['status'], 'queued')
+
+    def test_compose_endpoint_never_falls_back_to_cloud(self):
+        from starlette.testclient import TestClient
+        from ai_service.config import config as ai_config
+        from ai_service.main import app as fastapi_app
+        api = TestClient(fastapi_app, headers={'X-Internal-Token': ai_config.INTERNAL_API_TOKEN})
+        with patch.object(ai_config, 'SOAP_PROVIDER', 'groq'), \
+                patch('ai_service.main.gateway.call_gemini_json') as gem, \
+                patch('ai_service.main.gateway.call_chat') as chat:
+            resp = api.post('/api/v1/reports/compose', json={'patient_summary': 'x', 'has_omics': False})
+        self.assertFalse(resp.json()['success'])
+        gem.assert_not_called()
+        chat.assert_not_called()

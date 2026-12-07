@@ -53,7 +53,6 @@ class BotanyConfig:
     OLLAMA_TIMEOUT: int = int(os.getenv("OLLAMA_TIMEOUT", "120") or 120)
 
     # Local CDSS Package & Knowledge Paths (env-configurable, no hardcoded dependency)
-    CDSS_PACKAGE_DIR: str = os.getenv("CDSS_PACKAGE_DIR", "").strip()
     CDSS_DATA_DIR: str = os.getenv("CDSS_DATA_DIR", "").strip()
     CDSS_BRAIN_CACHE_FILE: str = os.getenv("CDSS_BRAIN_CACHE_FILE", "").strip()
     CDSS_CASES_DIR: str = os.getenv("CDSS_CASES_DIR", "").strip()

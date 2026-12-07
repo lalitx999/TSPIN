@@ -11,6 +11,8 @@ import math
 import logging
 from typing import Dict, Any, List, Optional, Tuple
 
+from .cdss.responder import GLOSSARY_REPLACEMENTS as _CDSS_GLOSSARY, sanitize_case_text as _cdss_sanitize_case_text
+
 logger = logging.getLogger("tspi.guardrail")
 
 
@@ -37,18 +39,13 @@ class ClinicalGuardrail:
     # Trade-off: False Positive = 0%, Recall >= 70%
     CALIBRATED_SIMILARITY_THRESHOLD: float = 0.70
 
-    GLOSSARY_REPLACEMENTS: Dict[str, str] = {
-        "มหาสมบัติ": "ตับ (ตรวจสอบข้อความต้นฉบับว่าหมายถึงตับหรือคำใดกันแน่)",
-    }
+    # รายการคำที่ถอดผิดอยู่ที่เดียวใน ai_service/cdss/responder.py (GLOSSARY_REPLACEMENTS)
+    GLOSSARY_REPLACEMENTS: Dict[str, str] = _CDSS_GLOSSARY
 
     @classmethod
     def sanitize_glossary_typos(cls, text: str) -> str:
-        """Replace known garbled clinical terms before/after LLM inference."""
-        cleaned = text or ""
-        for bad_term, replacement in cls.GLOSSARY_REPLACEMENTS.items():
-            if bad_term in cleaned:
-                cleaned = cleaned.replace(bad_term, replacement)
-        return cleaned.strip()
+        """Replace known garbled clinical terms before/after LLM inference (ใช้ตัวเดียวกับ cdss)."""
+        return _cdss_sanitize_case_text(text)
 
     @classmethod
     def check_forbidden_assertions(cls, text: str) -> Tuple[bool, List[str]]:
@@ -195,7 +192,9 @@ class ClinicalGuardrail:
             return re.sub(r"[^a-z0-9ก-๙]+", " ", (val or "").lower()).strip()
 
         issues: List[str] = []
-        for m in re.finditer(r"\bDOMAIN\s*(\d+)\s*[:：\-]\s*([^\n\r\(\*]+)", text or "", flags=re.IGNORECASE):
+        # ชื่อหยุดก่อน "Axis N"/"DOMAIN N" ถัดไปในบรรทัดเดียวกัน ไม่งั้นแกนที่สองในบรรทัดจะไม่ถูกตรวจ
+        stop_next = r"(?!\b(?:Axis|DOMAIN)\s*\d)"
+        for m in re.finditer(rf"\bDOMAIN\s*(\d+)\s*[:：\-]\s*((?:{stop_next}[^\n\r\(\*])+)", text or "", flags=re.IGNORECASE):
             d_num = int(m.group(1))
             d_name = m.group(2).strip()
             if d_num not in official_domains:
@@ -207,7 +206,7 @@ class ClinicalGuardrail:
                 if not any(_norm(a) in _norm(d_name) or _norm(d_name) in _norm(a) for a in allowed):
                     issues.append(f"ชื่อ 'DOMAIN {d_num}: {d_name}' ไม่ตรงกับต้นฉบับ ('DOMAIN {d_num}: {allowed[0]}')")
 
-        for m in re.finditer(r"\bAxis\s*(\d+)\s*(?:[:：\-]\s*([^\n\r\(\*<]+)|\(([^)\n\r]+)\))", text or "", flags=re.IGNORECASE):
+        for m in re.finditer(rf"\bAxis\s*(\d+)\s*(?:[:：\-]\s*((?:{stop_next}[^\n\r\(\*<])+)|\(([^)\n\r]+)\))", text or "", flags=re.IGNORECASE):
             a_num = int(m.group(1))
             a_name = (m.group(2) or m.group(3) or "").strip()
             if a_num not in official_axes:

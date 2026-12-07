@@ -6,7 +6,6 @@ with strict Environment Variable loading and Zero-Retention compliance.
 
 import json
 import logging
-import re
 from typing import Dict, Any, List, Optional
 import httpx
 
@@ -24,20 +23,8 @@ def _usage(data: Dict[str, Any]) -> Dict[str, int]:
         "completion_tokens": int(usage.get("completion_tokens") or 0),
     }
 
-def clean_text_output(text: str) -> str:
-    """Remove stray CJK lines/characters/punctuation from model output and normalize blank lines."""
-    cleaned_lines = []
-    for line in (text or "").splitlines():
-        has_cjk = bool(re.search(r"[\u4e00-\u9fff]", line))
-        has_cjk_punct = bool(re.search(r"[，。、；：「」『』【】《》]", line))
-        has_thai = bool(re.search(r"[ก-๙]", line))
-        if (has_cjk or has_cjk_punct) and not has_thai:
-            continue
-        line = re.sub(r"[\u4e00-\u9fff，。、；：「」『』【】《》]", "", line)
-        cleaned_lines.append(line)
-    out = "\n".join(cleaned_lines)
-    out = re.sub(r"\n{3,}", "\n\n", out)
-    return out.strip()
+# ตัวล้างอักษรจีนที่หลุดจากโมเดลอยู่ที่เดียวใน ai_service/cdss/brain.py
+from .cdss.brain import clean_text_output  # noqa: E402,F401
 
 
 class ExternalAIGateway:

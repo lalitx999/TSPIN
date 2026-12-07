@@ -61,3 +61,6 @@ private_media/
 
 # Deploy bundles
 dist/
+
+# CDSS sample patient cases are patient data: never commit
+ai_service/cdss/knowledge/cases/

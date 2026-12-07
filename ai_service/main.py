@@ -11,7 +11,6 @@ LINE webhooks are received by Django directly, not by this service.
 
 import os
 import re
-import sys
 import json
 import asyncio
 import logging
@@ -68,20 +67,13 @@ CLINIC_INFO_FILE = Path(__file__).resolve().parent / 'knowledge' / 'clinic_info.
 
 
 def _import_cdss():
-    """Import local cdss package, adding CDSS_PACKAGE_DIR to sys.path if configured."""
+    """แพ็กเกจ CDSS (คลังความรู้ 12 Domains / 39 Axes / 42 หมวดผลิตภัณฑ์) อยู่ใน repo ที่ ai_service/cdss แล้ว"""
     try:
-        import cdss
+        from ai_service import cdss
         return cdss
-    except ImportError:
-        pkg_dir = config.CDSS_PACKAGE_DIR
-        if pkg_dir and os.path.isdir(pkg_dir) and pkg_dir not in sys.path:
-            sys.path.insert(0, pkg_dir)
-            try:
-                import cdss
-                return cdss
-            except ImportError as exc:
-                logger.warning(f"Could not import cdss from {pkg_dir}: {exc}")
-    return None
+    except ImportError as exc:
+        logger.warning(f"Could not import ai_service.cdss: {exc}")
+        return None
 
 
 def load_knowledge():

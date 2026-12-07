@@ -86,22 +86,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env
-    environment:
-      OLLAMA_CHAT_URL: ${OLLAMA_CHAT_URL:-http://host.docker.internal:11434/api/chat}
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:14b}
-      OLLAMA_NUM_CTX: ${OLLAMA_NUM_CTX:-8192}
-      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-300}
-      CDSS_PACKAGE_DIR: /app/cdss_host
-      CDSS_DATA_DIR: /app/cdss_host/data
-      CDSS_BRAIN_CACHE_FILE: /app/cdss_host/brain/knowledge_brain.json
-      CDSS_CASES_DIR: /app/cdss_host/cases
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    volumes:
-      - ${CDSS_HOST_DIR:-../tspi}/cdss:/app/cdss_host/cdss:ro
-      - ${CDSS_HOST_DIR:-../tspi}/data:/app/cdss_host/data:ro
-      - ${CDSS_HOST_DIR:-../tspi}/brain:/app/cdss_host/brain
-      - ${CDSS_HOST_DIR:-../tspi}/cases:/app/cdss_host/cases:ro
+    # VPS ไม่รัน Ollama/CDSS: งานที่ใช้ AI ในเครื่องไปทำที่เครื่อง AI ในคลินิกผ่านคิว (docs/AI_WORKER_ARCHITECTURE.md)
+    # ai ตัวนี้ทำแค่ฝั่ง Gemini/Groq: แชทไลน์ ถอดเสียง/รูป/วิดีโอ และร่าง SOAP แบบ direct
     entrypoint: ["uvicorn", "ai_service.main:app", "--host", "0.0.0.0", "--port", "8088", "--workers", "2"]
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8088/health"]

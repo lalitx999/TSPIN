@@ -75,6 +75,21 @@ AI_WORKER_TOKEN=<ค่าเดียวกับ worker/.env>
 - ต่อสายแลน (เสถียรกว่า Wi-Fi) และต่อ UPS
 - BIOS: ตั้ง "Restore on AC Power Loss" = Power On
 - ปิด Sleep/Hibernate ของ Windows
-- ตั้งให้ Ollama, ai_service และ worker เปิดเองตอนบูต (Task Scheduler → "At startup")
+- ตั้ง Windows ให้ล็อกอินอัตโนมัติ (งานเปิดเองหลังล็อกอิน)
+
+## ตั้งให้เปิดเองทุกครั้งที่ล็อกอิน
+
+Ollama เปิดเองอยู่แล้วจาก Startup ของตัวติดตั้ง Ollama ส่วน ai_service + worker ตั้งด้วยคำสั่งเดียว (ไม่ต้องใช้สิทธิ์ admin):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File worker\install_autostart.ps1
+```
+
+- สร้างงานชื่อ `TSPI Clinic AI` ใน Task Scheduler รัน `worker\start_clinic_ai.ps1` ตอนล็อกอิน
+- `start_clinic_ai.ps1` โหลดค่าจาก `worker\.env` (ทั้งของ worker และของ ai_service ในเครื่อง เช่น `INTERNAL_API_TOKEN`,
+  `AI_SOAP_PROVIDER=ollama`) รอ Ollama แล้วเปิด ai_service กับ worker แบบซ่อนหน้าต่าง และเปิดใหม่ถ้าตัวใดดับ (ตรวจทุก 30 วินาที)
+- log: `logs\clinic_ai\` (launcher.log, ai_service.*.log, worker.*.log)
+- เปิดทันทีโดยไม่ต้องล็อกอินใหม่: `Start-ScheduledTask -TaskName 'TSPI Clinic AI'`
+- เอาออก: `Unregister-ScheduledTask -TaskName 'TSPI Clinic AI' -Confirm:$false`
 
 ถ้าเครื่องดับ: งานรอในคิวบน VPS หน้าเว็บขึ้น "เครื่อง AI ในคลินิกไม่พร้อม" และพิมพ์ SOAP เองได้ตามปกติ

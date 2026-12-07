@@ -51,6 +51,11 @@ class BotanyConfig:
     OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen2.5:14b").strip()
     OLLAMA_NUM_CTX: int = int(os.getenv("OLLAMA_NUM_CTX", "8192") or 8192)
     OLLAMA_TIMEOUT: int = int(os.getenv("OLLAMA_TIMEOUT", "120") or 120)
+    # โมเดลที่ "คิดก่อนตอบ" (เช่น medgemma2 / gemma4 / qwen3): true | false | ว่าง = ใช้ค่าเริ่มต้นของโมเดล
+    OLLAMA_THINK: str = os.getenv("OLLAMA_THINK", "").strip().lower()
+    # token ที่เผื่อให้การคิด (บวกเพิ่มจากที่แต่ละงานขอ) ว่าง = อัตโนมัติ (2048 ถ้าเป็นโมเดลที่คิด และไม่ได้ปิดการคิด)
+    OLLAMA_THINK_EXTRA_TOKENS: str = os.getenv("OLLAMA_THINK_EXTRA_TOKENS", "").strip()
+    THINKING_MODEL_HINTS = ("medgemma2", "gemma4", "qwen3", "deepseek-r1", "gpt-oss", "magistral")
 
     # Local CDSS Package & Knowledge Paths (env-configurable, no hardcoded dependency)
     CDSS_DATA_DIR: str = os.getenv("CDSS_DATA_DIR", "").strip()
@@ -72,6 +77,22 @@ class BotanyConfig:
     @classmethod
     def is_ollama_available(cls) -> bool:
         return bool(cls.OLLAMA_CHAT_URL and cls.OLLAMA_MODEL)
+
+    @classmethod
+    def ollama_think(cls) -> Optional[bool]:
+        """ค่า think ที่ส่งให้ Ollama (None = ไม่ส่ง ใช้ค่าเริ่มต้นของโมเดล)"""
+        if cls.OLLAMA_THINK in ("true", "1", "yes"):
+            return True
+        if cls.OLLAMA_THINK in ("false", "0", "no"):
+            return False
+        return None
+
+    @classmethod
+    def ollama_think_extra_tokens(cls) -> int:
+        if cls.OLLAMA_THINK_EXTRA_TOKENS.isdigit():
+            return int(cls.OLLAMA_THINK_EXTRA_TOKENS)
+        thinking_model = any(h in cls.OLLAMA_MODEL.lower() for h in cls.THINKING_MODEL_HINTS)
+        return 2048 if thinking_model and cls.ollama_think() is not False else 0
 
     @classmethod
     def is_media_cloud_enabled(cls) -> bool:

@@ -27,6 +27,28 @@ def _usage(data: Dict[str, Any]) -> Dict[str, int]:
 from .cdss.brain import clean_text_output  # noqa: E402,F401
 
 
+def extract_json_text(text: str) -> str:
+    """แกะ JSON object/array ออกจากข้อความ (ตัด ```json ... ``` และคำบรรยายรอบ ๆ) คืน '' ถ้าไม่พบ"""
+    t = (text or "").strip()
+    if t.startswith("```"):
+        t = t.split("\n", 1)[1] if "\n" in t else ""
+        t = t.rsplit("```", 1)[0]
+    starts = [i for i in (t.find("{"), t.find("[")) if i >= 0]
+    if not starts:
+        return ""
+    start = min(starts)
+    end = t.rfind("}" if t[start] == "{" else "]")
+    return t[start:end + 1].strip() if end > start else ""
+
+
+def _is_json(text: str) -> bool:
+    try:
+        json.loads(text)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
 class ExternalAIGateway:
     """Enterprise Gateway for Local Ollama and Cloud AI services."""
 
@@ -50,6 +72,7 @@ class ExternalAIGateway:
         if not config.is_ollama_available():
             return {"success": False, "error": "OLLAMA_NOT_CONFIGURED", "content": "ไม่ได้ตั้งค่า OLLAMA_CHAT_URL / OLLAMA_MODEL", **meta}
 
+        think = config.ollama_think()
         payload: Dict[str, Any] = {
             "model": config.OLLAMA_MODEL,
             "stream": False,
@@ -57,35 +80,44 @@ class ExternalAIGateway:
                 "num_ctx": int(num_ctx or config.OLLAMA_NUM_CTX),
                 "temperature": temperature,
                 "repeat_penalty": 1.15,
-                "num_predict": max_tokens,
+                # โมเดลที่คิดก่อนตอบใช้ token ไปกับการคิด: เผื่อให้ ไม่งั้นคำตอบขาดกลางทางหรือว่างเปล่า
+                "num_predict": max_tokens + config.ollama_think_extra_tokens(),
             },
             "messages": messages,
         }
+        if think is not None:
+            payload["think"] = think
         if json_mode:
             payload["format"] = "json"
 
         req_timeout = httpx.Timeout(float(timeout or config.OLLAMA_TIMEOUT), connect=10.0)
+        usage = {"prompt_tokens": 0, "completion_tokens": 0}
         try:
             async with httpx.AsyncClient(timeout=req_timeout) as client:
-                resp = await client.post(config.OLLAMA_CHAT_URL, json=payload)
-            if resp.status_code == 200:
-                data = resp.json()
-                raw_content = (data.get("message") or {}).get("content", "")
-                content = clean_text_output(raw_content)
-                usage = {
-                    "prompt_tokens": int(data.get("prompt_eval_count") or 0),
-                    "completion_tokens": int(data.get("eval_count") or 0),
-                }
-                return {
-                    "success": True,
-                    "content": content,
-                    "raw": data,
-                    "provider": "ollama",
-                    "model": config.OLLAMA_MODEL,
-                    "usage": usage,
-                }
-            logger.error(f"Ollama API Error [{resp.status_code}]: {resp.text[:500]}")
-            return {"success": False, "error": f"HTTP_{resp.status_code}", "detail": resp.text[:500], **meta}
+                for attempt in (1, 2):
+                    body = {**payload, "options": dict(payload["options"])}  # สำเนาต่อครั้ง (รอบสองปรับค่า)
+                    resp = await client.post(config.OLLAMA_CHAT_URL, json=body)
+                    if resp.status_code != 200:
+                        logger.error(f"Ollama API Error [{resp.status_code}]: {resp.text[:500]}")
+                        return {"success": False, "error": f"HTTP_{resp.status_code}", "detail": resp.text[:500], **meta}
+                    data = resp.json()
+                    usage["prompt_tokens"] += int(data.get("prompt_eval_count") or 0)
+                    usage["completion_tokens"] += int(data.get("eval_count") or 0)
+                    content = clean_text_output((data.get("message") or {}).get("content", ""))
+                    if json_mode:
+                        content = extract_json_text(content) or content
+                    usable = bool(content.strip()) and (not json_mode or _is_json(content))
+                    if usable:
+                        return {"success": True, "content": content, "raw": data, "provider": "ollama",
+                                "model": config.OLLAMA_MODEL, "usage": usage, "attempts": attempt}
+                    if attempt == 1:
+                        # คำตอบว่าง/JSON เสีย (มักเพราะคิดจนหมด token หรือโหมด JSON บังคับ): ลองใหม่ 1 ครั้ง
+                        # ไม่บังคับ JSON และเผื่อ token เพิ่มเท่าตัว แล้วค่อยแกะ JSON จากข้อความเอง
+                        logger.warning(f"Ollama output unusable (done_reason={data.get('done_reason')}, "
+                                       f"len={len(content)}), retrying without format")
+                        payload.pop("format", None)
+                        payload["options"]["num_predict"] = min(int(payload["options"]["num_predict"]) * 2, 16384)
+            return {"success": False, "error": "EMPTY_OR_INVALID_OUTPUT", **{**meta, "usage": usage}}
         except Exception as e:
             logger.error(f"Ollama Request Exception: {e}", exc_info=True)
             return {"success": False, "error": str(e), **meta}

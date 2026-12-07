@@ -460,6 +460,28 @@ class SOAPGenerateRequest(BaseModel):
     video_observations: Optional[str] = Field(default=None, description="ข้อสังเกตจากคลิปวิดีโอ M3")
 
 
+URGENT_PREFIX = "⚠ ควรประเมินด่วน"
+
+
+def _patient_red_flag(transcript: str):
+    """
+    ตรวจอาการฉุกเฉินด้วยกฎ red flag เดียวกับแชท LINE (ไม่ใช้ AI)
+    บทสนทนาที่มีบรรทัด "ผู้ป่วย:" ตรวจเฉพาะคำของผู้ป่วย — คำถามของผู้ช่วย AI (เช่น "เจ็บหน้าอกไหม") ไม่นับ
+    """
+    lines = [ln.split(":", 1)[1] for ln in (transcript or "").splitlines() if ln.strip().startswith("ผู้ป่วย:")]
+    if not lines:
+        lines = [transcript or ""]
+    return red_flags.detect(lines[-1], lines[:-1]) or red_flags.detect("\n".join(lines))
+
+
+def _with_urgent_notice(assessment: str, hit) -> str:
+    """ขึ้นต้น assessment ด้วยคำเตือนด่วน (ถ้าโมเดลยังไม่ได้ใส่)"""
+    text = (assessment or "").strip()
+    if text.startswith(URGENT_PREFIX) or URGENT_PREFIX in text[:120]:
+        return text
+    return f"{URGENT_PREFIX}: {red_flags.title(hit)} (ระบบตรวจพบจากคำบอกเล่า)\n{text}".strip()
+
+
 @app.post("/api/ai/soap")
 async def generate_soap_endpoint(
     req: SOAPGenerateRequest,
@@ -490,10 +512,16 @@ async def generate_soap_endpoint(
     guarded_assessment = ClinicalGuardrail.sanitize_and_guard(assessment_text)
     soap_dict["assessment"] = guarded_assessment["safe_text"]
 
+    # 4. ตาข่ายนิรภัยแบบกำหนดตายตัว: อาการฉุกเฉินตามกฎ red flag ต้องขึ้นเตือนเสมอ แม้โมเดลจะพลาด
+    red_flag = _patient_red_flag(req.complaint)
+    if red_flag:
+        soap_dict["assessment"] = _with_urgent_notice(soap_dict["assessment"], red_flag)
+
     return {
         "success": True,
         "soap": soap_dict,
         "relevant_axes": relevant_axes,
+        "red_flag": red_flags.title(red_flag) if red_flag else "",
         "guardrail": {
             "status": guarded_assessment["guardrail_status"],
             "redacted_violations": guarded_assessment["violated_patterns"]
@@ -636,8 +664,12 @@ async def visit_soap_endpoint(
     soap = normalize_soap(raw_soap)  # โมเดลในเครื่องบางทีตอบเป็นรายการแทนข้อความ
     guarded = ClinicalGuardrail.sanitize_and_guard(soap["assessment"])
     soap["assessment"] = guarded["safe_text"]
+    red_flag = _patient_red_flag(history)  # ตาข่ายนิรภัยเดียวกับ SOAP จากแชท
+    if red_flag:
+        soap["assessment"] = _with_urgent_notice(soap["assessment"], red_flag)
     return {
         "success": True,
+        "red_flag": red_flags.title(red_flag) if red_flag else "",
         "soap": soap,
         "images_sent": len(sent_images),
         "guardrail": {"status": guarded["guardrail_status"], "redacted_violations": guarded["violated_patterns"]},
@@ -700,9 +732,12 @@ SUGGEST_AXES_PROMPT = """คุณคือ TSPI Clinical Systems Biology AI Cop
 
 กฎเหล็ก:
 1. ตอบเป็น JSON object เท่านั้น ห้ามใส่คำบรรยายภายนอก JSON
-2. "suggested_scores": อ็อบเจกต์ที่ key เป็นหมายเลขแกน "1" ถึง "39" และ value เป็นคะแนนตัวเลขจำนวนเต็ม (0-100) ต้องมีครบทั้ง 39 แกน (แกนที่ไม่มีอาการให้ใส่ 50)
-3. "rationales": อ็อบเจกต์ที่ key เป็นหมายเลขแกนเฉพาะแกนที่มีคะแนน >= 60 พร้อมคำอธิบายสั้นๆ ภาษาไทย (1-2 ประโยค) ว่าทำไมจึงสงสัยแกนนี้จากอาการของผู้ป่วย
-4. "summary_insight": สรุปภาพรวมความผิดปกติระดับเซลล์ของผู้ป่วยรายนี้ 2-3 บรรทัดภาษาไทย
+2. "suggested_scores": อ็อบเจกต์ที่ key เป็นหมายเลขแกน (สตริง "1" ถึง "39") และ value เป็นคะแนนจำนวนเต็ม
+   ใส่**เฉพาะแกนที่มีหลักฐานผิดปกติ (คะแนน >= 60)** ไม่เกิน 10 แกน แกนที่ไม่ได้ใส่ ระบบถือว่า 50 (ปกติ) ให้เอง
+3. "rationales": อ็อบเจกต์ key เดียวกับ suggested_scores พร้อมคำอธิบายสั้นๆ ภาษาไทย 1 ประโยค ว่าทำไมจึงสงสัยแกนนี้จากข้อมูลของผู้ป่วย
+4. "summary_insight": สรุปภาพรวม 1-2 บรรทัดภาษาไทย
+5. ถ้าไม่มีแกนใดผิดปกติชัดเจน ให้ suggested_scores และ rationales เป็น {} ห้ามเดา
+ตัวอย่างรูปแบบ: {"suggested_scores": {"5": 80, "23": 65}, "rationales": {"5": "...", "23": "..."}, "summary_insight": "..."}
 """
 
 

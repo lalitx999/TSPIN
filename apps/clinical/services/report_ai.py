@@ -98,6 +98,29 @@ class PrecisionReportAIWriter:
             'doctor_notes': doctor_notes,
         }
 
+    @staticmethod
+    def deidentify_for_ai(text: str, patient) -> str:
+        """
+        ลบตัวตนของคนไข้ก่อนส่งข้อความให้ AI: ชื่อ/นามสกุล/HN/เบอร์ของคนไข้คนนี้ที่อาจอยู่ใน SOAP หรือบันทึกหมอ
+        แล้วผ่าน TextDeidentifier อีกชั้น (เบอร์ อีเมล เลขบัตร ฯลฯ ทั่วไป)
+        """
+        from ai_service.sanitizer import TextDeidentifier
+        cleaned = text or ''
+        if patient is not None:
+            identifiers = [
+                (getattr(patient, 'full_name', '') or '', 'ผู้ป่วย'),
+                (getattr(patient, 'hn', '') or '', '[HN]'),
+                (getattr(patient, 'phone', '') or '', '[เบอร์โทร]'),
+                (getattr(patient, 'first_name', '') or '', 'ผู้ป่วย'),
+                (getattr(patient, 'last_name', '') or '', ''),
+            ]
+            # ยาวก่อนสั้น: ชื่อเต็มต้องถูกแทนก่อนชื่อต้น
+            for value, replacement in sorted(identifiers, key=lambda x: -len(x[0].strip())):
+                value = value.strip()
+                if len(value) >= 2:
+                    cleaned = cleaned.replace(value, replacement)
+        return TextDeidentifier.sanitize(cleaned)['sanitized_text']
+
     @classmethod
     def _build_prompt_summary(cls, snap: Dict[str, Any]) -> str:
         p = snap['patient']
@@ -127,7 +150,8 @@ class PrecisionReportAIWriter:
         ) or "ยังไม่มีโมดูลที่แนะนำ"
 
         return (
-            f"ผู้ป่วย: {p.full_name} (HN: {p.hn}), อายุ {p.age or '-'} ปี, เพศ {p.get_gender_display()}\n"
+            # ไม่ใส่ชื่อ/HN: ข้อความนี้ส่งออกไปให้ AI (ชื่อจริงใส่ตอนประกอบหน้ารายงานเท่านั้น)
+            f"ผู้ป่วย: อายุ {p.age or '-'} ปี, เพศ {p.get_gender_display()}\n"
             f"ประวัติแพ้ยา/อาหาร: {p.allergies or 'ไม่มี'}\n"
             f"ยาประจำตัว: {p.current_medications or 'ไม่ได้ระบุ'}\n"
             f"สัญญาณชีพ: {vitals_str}\n"
@@ -155,7 +179,8 @@ class PrecisionReportAIWriter:
         พยายามเรียก FastAPI AI Service ก่อน หากไม่พร้อมใช้จะสังเคราะห์จาก Grounded Snapshot ทันที
         """
         snap = cls.extract_patient_clinical_snapshot(patient, scores_dict, doctor_notes=doctor_summary)
-        summary_text = cls._build_prompt_summary(snap)
+        summary_text = cls.deidentify_for_ai(cls._build_prompt_summary(snap), patient)
+        notes_for_ai = cls.deidentify_for_ai(doctor_summary or '', patient)
 
         editions_data = None
         generated_by = "grounded_deterministic"
@@ -173,7 +198,7 @@ class PrecisionReportAIWriter:
                         json={
                             "patient_summary": summary_text,
                             "has_omics": snap['has_omics'],
-                            "doctor_notes": doctor_summary,
+                            "doctor_notes": notes_for_ai,
                         },
                         headers=headers,
                         timeout=25.0,

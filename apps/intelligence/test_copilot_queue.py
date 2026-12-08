@@ -237,6 +237,13 @@ class PriorityAxesTests(SimpleTestCase):
         self.assertEqual(ai_main._priority_axes_from_context(self.CONTEXT), [1, 15, 2, 8])
         self.assertEqual(ai_main._priority_axes_from_context(''), [])
 
+    def test_prompt_requires_covering_abnormal_axes(self):
+        from ai_service import main as ai_main
+        prompt = ai_main._with_copilot_context('PROMPT', ai_main.CDSSQueryRequest(query='q', context=self.CONTEXT))
+        self.assertIn('Axis 1: Systemic Inflammatory Load (คะแนน 75)', prompt)
+        self.assertIn('ต้องอธิบายทุกแกนในรายการนี้ก่อนแกนอื่น', prompt)
+        self.assertNotIn('คะแนน 50', prompt.split('กติกาเพิ่มเติม')[1])
+
     def test_selection_puts_patient_axes_first(self):
         from ai_service import cdss
         from intelligence.test_cdss_retrieval import _brain
@@ -244,6 +251,19 @@ class PriorityAxesTests(SimpleTestCase):
                                                priority_axes=[15, 8])
         first_two = [line.split('->')[1].strip().split(':')[0] for line in out.splitlines()[:2]]
         self.assertEqual(first_two, ['Axis 15', 'Axis 8'])
+
+
+class EfficacyNoticeTests(SimpleTestCase):
+    def test_claim_gets_notice_once(self):
+        from ai_service import main as ai_main
+        out = ai_main._with_efficacy_notice('ผลิตภัณฑ์ KS อาจช่วยลดภาวะน้ำตาลในเลือดสูง')
+        self.assertIn('ไม่ใช่หลักฐานประสิทธิผล', out)
+        self.assertEqual(ai_main._with_efficacy_notice(out), out)
+
+    def test_plain_answer_untouched(self):
+        from ai_service import main as ai_main
+        text = 'หมวดที่จับคู่ในตาราง: 5. Blood Glucose & Insulin Balance [สถานะ: ตรงขอบเขต]'
+        self.assertEqual(ai_main._with_efficacy_notice(text), text)
 
 
 class GuardrailItemListTests(SimpleTestCase):

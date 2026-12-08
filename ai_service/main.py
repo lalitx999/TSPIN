@@ -1708,6 +1708,9 @@ CDSS_EVIDENCE_RULES = (
     "กติกาเพิ่มเติม:\n"
     "- สถานะในตาราง ('ตรงขอบเขต', 'อนุมาน—ยังไม่ยืนยัน', 'ระบุในแกนโดยตรง') บอกแค่ความสอดคล้องของชื่อ/ขอบเขตในเอกสาร "
     "ไม่ใช่หลักฐานว่าผลิตภัณฑ์ได้ผลทางคลินิก ห้ามเขียนว่า 'ยืนยันแล้ว' 'ได้ผล' หรือ 'รักษาได้'\n"
+    "- ตารางจับคู่บอกแค่ว่าหมวดผลิตภัณฑ์อยู่กับแกนไหน ห้ามเขียนว่าผลิตภัณฑ์ใด 'ช่วย' 'ลด' 'ปรับ' 'รักษา' หรือ 'มีผล' ต่ออาการ ค่าแล็บ หรือโรค "
+    "ให้เขียนแค่ 'หมวดที่จับคู่ในตาราง: ...' พร้อมสถานะ\n"
+    "- ความเชื่อมโยงของแกนกับเคสต้องอ้างคะแนนแกนและอาการ/ผลตรวจที่มีอยู่จริงเท่านั้น ห้ามโยงแกนกับอาการที่ไม่เกี่ยวข้องเพื่อให้ครบ\n"
     "- ถ้าอ้างงานวิจัยจากคลังความรู้ ต้องบอกระดับหลักฐานเสมอ เช่น ในหลอดทดลอง / สัตว์ทดลอง / ในคน\n"
     "- เขียนชื่อแกนเต็มตามผังเสมอ เช่น 'Axis 15: Detoxification & Cellular Defense' แล้วค่อยใส่หมวด/ผลิตภัณฑ์ในบรรทัดถัดไป "
     "ห้ามเขียน 'Axis N: <รายชื่อผลิตภัณฑ์>'\n"
@@ -1715,12 +1718,29 @@ CDSS_EVIDENCE_RULES = (
 )
 
 
+EFFICACY_CLAIM_RE = re.compile(r"(?:อาจ|จะ|สามารถ)?\s*(?:ช่วย|มีผล)\s*(?:ใน)?\s*(?:การ)?\s*(?:ลด|ปรับ|รักษา|ป้องกัน|ฟื้นฟู|เพิ่ม|บรรเทา)")
+EFFICACY_NOTICE = ("\n\n[⚠️ ตัวตรวจอัตโนมัติ] คำตอบนี้มีข้อความว่าผลิตภัณฑ์ 'ช่วย/ลด/ปรับ' อาการหรือค่าแล็บ — "
+                   "ตารางจับคู่แกนกับผลิตภัณฑ์ไม่ใช่หลักฐานประสิทธิผล โปรดอย่าใช้ข้อความนั้นอ้างกับคนไข้")
+
+
+def _with_efficacy_notice(answer: str) -> str:
+    """โมเดลยังเขียนอ้างสรรพคุณได้แม้มีกติกา จึงตรวจซ้ำแบบกำหนดตายตัวแล้วแปะคำเตือนท้ายคำตอบ"""
+    if answer and EFFICACY_CLAIM_RE.search(answer) and EFFICACY_NOTICE.strip() not in answer:
+        return answer.rstrip() + EFFICACY_NOTICE
+    return answer
+
+
 COPILOT_ABNORMAL_SCORE = 60  # เกณฑ์เดียวกับ BiologicalRecord.get_dysfunctional_axes
 COPILOT_MAX_PRIORITY_AXES = 4
 
 
 def _priority_axes_from_context(context: str) -> List[int]:
-    """แกนที่คะแนนผิดปกติในบริบท EMR เรียงจากคะแนนสูงไปต่ำ เช่น 'Axis 1 (...): คะแนน 75.0' หรือ 'Axis 15 (72/100)'"""
+    return [axis for axis, _ in _abnormal_axis_scores(context)]
+
+
+def _abnormal_axis_scores(context: str) -> List[tuple]:
+    """แกนที่คะแนนผิดปกติในบริบท EMR [(axis, score)] เรียงจากคะแนนสูงไปต่ำ
+    เช่น 'Axis 1 (...): คะแนน 75.0' หรือ 'Axis 15 (72/100)'"""
     scores: Dict[int, float] = {}
     pattern = r"\bAxis\s*(\d{1,2})\b(?:[^\n\d]*?\([^)\n\d]*?\))?[^\n\d]*?(\d{1,3}(?:\.\d+)?)"
     for m in re.finditer(pattern, context or "", flags=re.IGNORECASE):
@@ -1728,7 +1748,7 @@ def _priority_axes_from_context(context: str) -> List[int]:
         if axis in axis_registry.OFFICIAL_39_AXES and COPILOT_ABNORMAL_SCORE <= score <= 100:
             scores[axis] = max(score, scores.get(axis, 0))
     ranked = sorted(scores, key=lambda a: (-scores[a], a))
-    return ranked[:COPILOT_MAX_PRIORITY_AXES]
+    return [(a, scores[a]) for a in ranked[:COPILOT_MAX_PRIORITY_AXES]]
 
 
 def _with_copilot_context(prompt: str, req: "CDSSQueryRequest") -> str:
@@ -1744,9 +1764,16 @@ def _with_copilot_context(prompt: str, req: "CDSSQueryRequest") -> str:
             names = "\n".join(f"- Axis {n}: {axis_registry.OFFICIAL_39_AXES[n]}" for n in axis_nums)
             blocks.append("=== ชื่อทางการของแกนที่อยู่ในบริบทผู้ป่วย (ใช้ชื่อนี้เท่านั้น และพิจารณาแกนเหล่านี้ก่อน) ===\n"
                           + names)
+    abnormal = _abnormal_axis_scores(context)
+    rules = CDSS_EVIDENCE_RULES
+    if abnormal:
+        listed = ", ".join(f"Axis {a}: {axis_registry.OFFICIAL_39_AXES[a]} (คะแนน {s:g})" for a, s in abnormal)
+        rules += (f"\n- แกนที่คะแนนผิดปกติในเวชระเบียนของผู้ป่วยรายนี้ (เรียงจากหนักไปเบา): {listed} — "
+                  "ในหัวข้อ 2 ต้องอธิบายทุกแกนในรายการนี้ก่อนแกนอื่น ระบุคะแนน และบอกว่าสอดคล้องกับอาการ/ผลตรวจในเคสอย่างไร "
+                  "ถ้ายังไม่เห็นความเชื่อมโยงให้เขียนว่า 'ยังไม่พบความเชื่อมโยงชัดเจนกับอาการ ควรประเมินเพิ่ม' ห้ามข้าม")
     if (req.knowledge or "").strip():
         blocks.append(f"=== เอกสารจากคลังความรู้ของคลินิก (ใช้ระดับหลักฐานตามที่เขียนไว้) ===\n{req.knowledge.strip()[:3000]}")
-    return "\n\n".join(blocks + [prompt, CDSS_EVIDENCE_RULES])
+    return "\n\n".join(blocks + [prompt, rules])
 
 
 @app.post("/api/ai/cdss/query")
@@ -1806,7 +1833,7 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
         return {
             "success": bool(res.get("success")),
             "mode": "structure",
-            "answer": res.get("content", ""),
+            "answer": _with_efficacy_notice(res.get("content", "")),
             "provider": res.get("provider", "ollama"),
             "model": res.get("model", config.OLLAMA_MODEL),
             "usage": res.get("usage", {}),
@@ -1841,7 +1868,7 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
         return {
             "success": bool(res.get("success")),
             "mode": "general",
-            "answer": safe_reply,
+            "answer": _with_efficacy_notice(safe_reply),
             "provider": res.get("provider", "ollama"),
             "model": res.get("model", config.OLLAMA_MODEL),
             "usage": res.get("usage", {}),
@@ -1906,7 +1933,7 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
     return {
         "success": bool(res.get("success")),
         "mode": "case_options",
-        "answer": safe_report,
+        "answer": _with_efficacy_notice(safe_report),
         "guardrail": {
             "status": "FLAGGED" if (guarded["guardrail_status"] == "FLAGGED" or not domain_checked["is_grounded"]) else "PASS",
             "redacted_violations": guarded["violated_patterns"],

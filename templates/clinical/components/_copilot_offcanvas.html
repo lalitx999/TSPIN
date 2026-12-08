@@ -395,8 +395,9 @@
                                         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
                                         .replace(/\n\n/g, '<br><br>')
                                         .replace(/\n/g, '<br>')
-                                        .replace(/### (.*?)(<br>|$)/g, '<h3>$1</h3>')
+                                        // หัวข้อยาวก่อนสั้น ไม่งั้น "#### x" เหลือ "#" ค้าง
                                         .replace(/#### (.*?)(<br>|$)/g, '<h4>$1</h4>')
+                                        .replace(/### (.*?)(<br>|$)/g, '<h3>$1</h3>')
                                         .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
                                         .replace(/`([^`]+)`/g, '<code class="bg-light text-success px-1 rounded">$1</code>')
                                         .replace(/&gt; (.*?)(<br>|$)/g, '<blockquote>$1</blockquote>');

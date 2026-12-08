@@ -1715,6 +1715,22 @@ CDSS_EVIDENCE_RULES = (
 )
 
 
+COPILOT_ABNORMAL_SCORE = 60  # เกณฑ์เดียวกับ BiologicalRecord.get_dysfunctional_axes
+COPILOT_MAX_PRIORITY_AXES = 4
+
+
+def _priority_axes_from_context(context: str) -> List[int]:
+    """แกนที่คะแนนผิดปกติในบริบท EMR เรียงจากคะแนนสูงไปต่ำ เช่น 'Axis 1 (...): คะแนน 75.0' หรือ 'Axis 15 (72/100)'"""
+    scores: Dict[int, float] = {}
+    pattern = r"\bAxis\s*(\d{1,2})\b(?:[^\n\d]*?\([^)\n\d]*?\))?[^\n\d]*?(\d{1,3}(?:\.\d+)?)"
+    for m in re.finditer(pattern, context or "", flags=re.IGNORECASE):
+        axis, score = int(m.group(1)), float(m.group(2))
+        if axis in axis_registry.OFFICIAL_39_AXES and COPILOT_ABNORMAL_SCORE <= score <= 100:
+            scores[axis] = max(score, scores.get(axis, 0))
+    ranked = sorted(scores, key=lambda a: (-scores[a], a))
+    return ranked[:COPILOT_MAX_PRIORITY_AXES]
+
+
 def _with_copilot_context(prompt: str, req: "CDSSQueryRequest") -> str:
     """แนบบริบทผู้ป่วย (ลบตัวตนซ้ำอีกชั้น) และเอกสารคลินิก แล้วต่อท้ายด้วยกติกาหลักฐาน"""
     blocks = []
@@ -1798,7 +1814,8 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
 
     if mode == "general":
         clean_q = cdss.sanitize_case_text(TextDeidentifier.sanitize(q_text)["sanitized_text"])
-        matched_entries = cdss.select_matching_map_entries(clean_q, domain_map, max_items=5)
+        matched_entries = cdss.select_matching_map_entries(clean_q, domain_map, max_items=5,
+                                                           priority_axes=_priority_axes_from_context(req.context))
         g_sys = (
             "คุณคือผู้ช่วยอัจฉริยะประจำระบบ TSPI Clinical CDSS (12 Domains, 39 Biological Axes, 42 Product Categories)\n"
             "หน้าที่ของคุณคือพูดคุย สอบถาม-ตอบทั่วไป และอธิบายข้อมูลเฉพาะในขอบเขตงานของระบบคลินิก TSPI เท่านั้น\n\n"
@@ -1831,7 +1848,8 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
         }
 
     sanitized_case = cdss.sanitize_case_text(TextDeidentifier.sanitize(q_text)["sanitized_text"])
-    matched_entries = cdss.select_matching_map_entries(sanitized_case, domain_map, max_items=6)
+    matched_entries = cdss.select_matching_map_entries(sanitized_case, domain_map, max_items=6,
+                                                       priority_axes=_priority_axes_from_context(req.context))
     locked_skeleton = cdss.build_locked_axis_skeleton(matched_entries)
     sys_prompt = (
         "คุณคือผู้ช่วยเรียบเรียงข้อมูลเบื้องต้นสำหรับแพทย์ (Medical Documentation Assistant) "

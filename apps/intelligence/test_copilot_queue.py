@@ -81,6 +81,25 @@ class CopilotQueueTests(TestCase):
         self.assertIn('Axis 15', job.payload['context'])
         self.assertIn('ในหลอดทดลอง', job.payload['knowledge'])
 
+    def test_latest_soap_is_added_and_deidentified(self):
+        from patients.models import PatientHistory
+        self._online()
+        PatientHistory.objects.create(patient=self.patient, subjective='คุณสมศรีเหนื่อยง่าย FBS 130',
+                                      assessment='สงสัยภาวะก่อนเบาหวาน', vitals={'bp_systolic': 128, 'bp_diastolic': 82})
+        copilot_queue.stream_answer(self.doctor, 'ควรตรวจอะไร', self.patient, 'Axis 1 (X): คะแนน 75.0')
+        context = AIJob.objects.get().payload['context']
+        self.assertTrue(context.startswith('=== SOAP ล่าสุด'))
+        self.assertIn('FBS 130', context)
+        self.assertIn('ก่อนเบาหวาน', context)
+        self.assertIn('SBP 128', context)
+        self.assertIn('Axis 1', context)
+        self.assertNotIn('สมศรี', context)
+
+    def test_no_soap_keeps_context(self):
+        self._online()
+        copilot_queue.stream_answer(self.doctor, 'q', self.patient, 'Axis 1 (X): คะแนน 75.0')
+        self.assertEqual(AIJob.objects.get().payload['context'], 'Axis 1 (X): คะแนน 75.0')
+
     def test_each_question_is_a_new_job(self):
         self._online()
         copilot_queue.stream_answer(self.doctor, 'ข้อหนึ่ง', self.patient)
@@ -205,6 +224,26 @@ class CdssCopilotContextTests(SimpleTestCase):
         prompt = ai_main._with_copilot_context('PROMPT', ai_main.CDSSQueryRequest(query='q'))
         self.assertTrue(prompt.startswith('PROMPT'))
         self.assertNotIn('บริบทผู้ป่วย', prompt)
+
+
+class PriorityAxesTests(SimpleTestCase):
+    CONTEXT = ('- Axis 1 (Systemic Inflammatory Load): คะแนน 75.0 [เสื่อมหน้าที่ (Functional)] | D1: Immune\n'
+               '- Axis 5 (Glucose–Insulin Regulation): คะแนน 50.0 [ควรดูแล] | D2: Metabolic\n'
+               'แกนผิดปกติ: Axis 15 (72/100), Axis 8 (68/100)\n'
+               '- Axis 2 (Immune Homeostasis): คะแนน 70.0 | D1')
+
+    def test_abnormal_axes_ranked_by_score(self):
+        from ai_service import main as ai_main
+        self.assertEqual(ai_main._priority_axes_from_context(self.CONTEXT), [1, 15, 2, 8])
+        self.assertEqual(ai_main._priority_axes_from_context(''), [])
+
+    def test_selection_puts_patient_axes_first(self):
+        from ai_service import cdss
+        from intelligence.test_cdss_retrieval import _brain
+        out = cdss.select_matching_map_entries('ข้อเข่า เอ็น กระดูก', _brain()['domain_axis_product_map'], 4,
+                                               priority_axes=[15, 8])
+        first_two = [line.split('->')[1].strip().split(':')[0] for line in out.splitlines()[:2]]
+        self.assertEqual(first_two, ['Axis 15', 'Axis 8'])
 
 
 class GuardrailItemListTests(SimpleTestCase):

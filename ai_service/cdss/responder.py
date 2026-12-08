@@ -108,8 +108,11 @@ _STOP_TOKENS = {
 }
 
 
-def select_matching_map_entries(query_text: str, domain_axis_product_map: str, max_items: int = 8) -> str:
-    """Select canonical Domain/Axis/Product lines matching the clinical context of the query."""
+def select_matching_map_entries(query_text: str, domain_axis_product_map: str, max_items: int = 8,
+                                priority_axes=()) -> str:
+    """Select canonical Domain/Axis/Product lines matching the clinical context of the query.
+    priority_axes: แกนที่ผิดปกติจริงของคนไข้ (เรียงจากหนักไปเบา) มาก่อนแกนที่แค่คำในคำถามตรง"""
+    priority = {int(a): rank for rank, a in enumerate(priority_axes or ())}
     _, _, entries = parse_canonical_map(domain_axis_product_map)
     if not entries:
         return ""
@@ -130,6 +133,10 @@ def select_matching_map_entries(query_text: str, domain_axis_product_map: str, m
 
         # 2. Text similarity against Domain / Axis / Product text (น้ำหนักรองจากคำสำคัญทางคลินิก)
         score += min(text_score, 6.0)
+
+        # 3. แกนที่คะแนนผิดปกติในเวชระเบียน: อยู่บนสุดเสมอ ตามลำดับความหนัก
+        if axis_num in priority:
+            score += 100 - priority[axis_num]
 
         if score > 0.5:
             scored.append((score, axis_num, dom, ax_line))

@@ -41,8 +41,35 @@ def deidentify(text: str, patient) -> str:
     return PrecisionReportAIWriter.deidentify_for_ai(cleaned, patient).strip()
 
 
+VITAL_LABELS = (('bp_systolic', 'SBP'), ('bp_diastolic', 'DBP'), ('pulse', 'ชีพจร'), ('temperature', 'อุณหภูมิ'),
+                 ('spo2', 'SpO2'), ('weight', 'น้ำหนัก'), ('bmi', 'BMI'))
+
+
+def latest_soap_text(patient) -> str:
+    """SOAP + สัญญาณชีพครั้งล่าสุด (บริบทจาก CopilotContextBuilder ไม่มีส่วนนี้ AI จึงตอบไม่ตรงเคส)"""
+    if patient is None:
+        return ''
+    history = patient.histories.filter(is_deleted=False).order_by('-visit_date', '-id').first()
+    if history is None:
+        return ''
+    parts = [f"{label}: {value.strip()[:600]}" for label, value in (
+        ('S', history.subjective), ('O', history.objective), ('A', history.assessment), ('P', history.plan))
+        if (value or '').strip()]
+    vitals = history.vitals if isinstance(history.vitals, dict) else {}
+    vital_text = ', '.join(f"{label} {vitals[key]}" for key, label in VITAL_LABELS if vitals.get(key) not in (None, ''))
+    if vital_text:
+        parts.append(f"สัญญาณชีพ: {vital_text}")
+    if not parts:
+        return ''
+    return f"=== SOAP ล่าสุด ({history.visit_date:%Y-%m-%d}) ===\n" + '\n'.join(parts)
+
+
 def build_payload(question: str, patient=None, context_text: str = '', knowledge_text: str = '') -> Dict[str, Any]:
     """payload ที่ไปเครื่อง AI: ไม่มีชื่อ/HN/เบอร์ และไม่มี patient_id"""
+    soap = latest_soap_text(patient)
+    if soap:
+        # SOAP ไว้หน้าบริบท: ถ้าบริบทยาวเกินจะโดนตัดท้าย ไม่ใช่ตัด SOAP
+        context_text = f"{soap}\n\n{context_text or ''}"
     return {
         'query': deidentify(question, patient)[:2000],
         'context': deidentify(context_text, patient)[:3500],

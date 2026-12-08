@@ -249,6 +249,10 @@ class ClinicalInvariantValidator:
         for tag_pattern, replacement in replacements.items():
             sanitized = re.sub(tag_pattern, replacement, sanitized, flags=re.IGNORECASE)
 
+        # ชื่อผลิตภัณฑ์/ตำรับของคลินิกห้ามอยู่ในข้อความถึงคนไข้ และตัดคำอ้างผลที่ตามหลัง
+        from ai_service.report_safety import strip_products
+        sanitized = strip_products(sanitized)
+
         # จัดการช่องว่างซ้ำซ้อน (คง line breaks ไว้)
         sanitized = re.sub(r"[ \t]{2,}", " ", sanitized).strip()
         return sanitized

@@ -27,7 +27,7 @@ from .library import library_engine
 from .soap import normalize_soap, soap_structurer
 from .reasoning import biological_reasoner
 from .guardrail import ClinicalGuardrail
-from . import axis_evidence, axis_registry, kanda, red_flags
+from . import axis_evidence, axis_registry, kanda, red_flags, report_safety
 
 logger = logging.getLogger("tspi.ai_service")
 
@@ -1637,64 +1637,171 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
     สร้างเนื้อหารายงาน TSPI Precision Medicine ทั้ง 3 ฉบับ (Physician, Patient, Multi-Omics)
     ตามมาตรฐานความปลอดภัย EP6 และ Clinical Safety Rules (ห้ามเดาแกนที่ยังไม่ตรวจ)
     """
-    omics_rule = (
-        "ผู้ป่วยมีข้อมูล Multi-Omics จริง ให้เขียน Multi-Omics Edition 5 บทวิเคราะห์เชิงลึก (Genomics, Microbiome, Metabolomics, Mitochondrial & Network Mapping)"
-        if req.has_omics
-        else "ผู้ป่วยยังไม่มีผลตรวจ Omics (NGS/Microbiome/Metabolomics) ให้เขียน Multi-Omics Edition เป็น 3 บท (Chapter 1: Omics Readiness & Missing Datasets, Chapter 2: Clinical Utility of Omics Testing, Chapter 3: Preliminary Phenotype-based Inferences [HYPOTHESIS]) โดยห้ามเดาผล Omics เด็ดขาด"
-    )
-
-    system_prompt = (
-        "คุณคือ TSPI Chief Medical Officer & Systems Biology Writer.\n"
-        "จงเขียนเนื้อหารายงานทางการแพทย์จากข้อมูลจริงด้านล่าง ออกเป็น JSON ที่มีคีย์ 3 ตัว: \"physician\", \"patient\", \"multiomics\".\n"
-        "แต่ละคีย์เป็น JSON Array ของบท (chapters): [{\"title\": \"...\", \"content\": \"...\"}].\n\n"
-        "กฎความปลอดภัยเด็ดขาด:\n"
-        "1. ห้ามสร้างตัวเลขหรืออาการที่ไม่มีในข้อมูลนำเข้า (แกนที่ไม่มีผลให้ระบุ [NOT_AVAILABLE])\n"
-        "2. Physician Edition (5 บท): ใช้ศัพท์แพทย์ กำกับสถานะหลักฐาน [MEASURED], [DERIVED], [CLINICAL_INFERENCE], [HYPOTHESIS], [NOT_AVAILABLE]\n"
-        "3. Patient Edition (7 บท): ภาษาไทยอบอุ่นเข้าใจง่าย ห้ามใส่รหัสแกน (เช่น A8, AXIS_1) ห้ามใส่คะแนน /100 ห้ามใส่แท็ก [MEASURED]/[HYPOTHESIS] ห้ามใส่ชื่อโมดูลสมุนไพรที่ยังไม่อนุมัติ\n"
-        f"4. Multi-Omics Edition: {omics_rule}\n"
-        "5. ตอบกลับเป็น Valid JSON Object เท่านั้น ห้ามใส่ markdown code fence"
-    )
-
-    user_prompt = f"ข้อมูลเวชระเบียนจริง:\n{req.patient_summary[:5500]}\n\nความเห็นแพทย์: {req.doctor_notes[:800]}"
-
     # รายงานคือข้อมูลทางคลินิก: เขียนด้วย AI ในเครื่อง (Ollama บนเครื่อง AI ในคลินิก) เท่านั้น
     # ไม่ถอยไป Gemini/Groq/OpenAI — ถ้าไม่มี Ollama ให้ Django ใช้ฉบับไม่ใช้ AI (docs/DEVELOPMENT_PLAN_2026-12.md E1c)
     if not (config.SOAP_PROVIDER in ("ollama", "local") and config.is_ollama_available()):
         return {"success": False, "reason": "local_llm_required"}
-    res = await gateway.call_ollama_chat(
-        messages=[{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-        temperature=0.1,
-        # 3 ฉบับใช้ token มาก แต่คง num_ctx เท่างานอื่น (OLLAMA_NUM_CTX): เปลี่ยนขนาดทำให้ Ollama โหลดโมเดลใหม่
-        # และบน RTX 3060 (12 GB) ลอง 12288 แล้ว CUDA ล่ม — prompt ~2–3k token จึงเหลือที่ให้ตอบ ~5k
-        max_tokens=5000,
-        json_mode=True,
-    )
-    meta = {"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL),
-            "usage": res.get("usage", {})}
-    raw_content = res.get("content", "") if res.get("success") else ""
-    if not raw_content:
-        return {"success": False, "reason": res.get("error", "no_llm_output"), **meta}
 
-    try:
-        clean = raw_content.strip()
-        if clean.startswith("```json"):
-            clean = clean[7:]
-        if clean.startswith("```"):
-            clean = clean[3:]
-        if clean.endswith("```"):
-            clean = clean[:-3]
-        clean = clean.strip()
-        start, end = clean.find("{"), clean.rfind("}")
-        parsed = json.loads(clean[start:end + 1] if start != -1 and end > start else clean)
-        # ฉบับแพทย์และคนไข้ต้องมี ฉบับ Omics ถ้าไม่มี Django ใช้ฉบับไม่ใช้ AI แทน
-        if isinstance(parsed, dict) and all(isinstance(parsed.get(k), list) and parsed.get(k)
-                                            for k in ("physician", "patient")):
-            parsed.setdefault("multiomics", [])
-            return {"success": True, "editions": parsed, "has_omics": req.has_omics, **meta}
-    except Exception as exc:
-        logger.warning(f"Failed parsing AI composed report JSON: {exc}")
+    user_prompt = (f"ข้อมูลเวชระเบียนจริง (ลบข้อมูลระบุตัวตนแล้ว):\n{req.patient_summary[:5500]}\n\n"
+                   f"ความเห็น/คำเตือนของแพทย์: {req.doctor_notes[:800] or '-'}")
+    # เขียนทีละฉบับ: ฉบับเดียวต่อครั้งได้เนื้อหาละเอียดกว่าให้เขียน 3 ฉบับในคำตอบเดียว (เดิมได้บทละย่อหน้าเดียว)
+    # num_ctx คงเท่างานอื่น (เปลี่ยนแล้ว Ollama โหลดโมเดลใหม่; RTX 3060 ลอง 12288 แล้ว CUDA ล่ม)
+    editions: Dict[str, List[Dict[str, str]]] = {}
+    meta: Dict[str, Any] = {"provider": "ollama", "model": config.OLLAMA_MODEL, "usage": {}}
+    failures: Dict[str, str] = {}
+    for key in ("physician", "patient", "multiomics"):
+        res = await gateway.call_ollama_chat(
+            messages=[{"role": "system", "content": _report_edition_prompt(key, req.has_omics)},
+                      {"role": "user", "content": user_prompt}],
+            temperature=0.1,
+            max_tokens=REPORT_EDITION_MAX_TOKENS,
+            json_mode=True,
+        )
+        meta.update({"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL)})
+        meta["usage"][key] = res.get("usage", {})
+        chapters = _parse_report_chapters(res.get("content", "") if res.get("success") else "")
+        if not chapters:
+            failures[key] = res.get("error") or "invalid_json"
+            continue
+        if key == "patient":
+            chapters = [{"title": report_safety.strip_products(c["title"]),
+                         "content": report_safety.strip_products(c["content"])} for c in chapters]
+            if not report_safety.plan_mentions_products(_soap_plan_line(req.patient_summary)):
+                # แผนไม่มีผลิตภัณฑ์ แต่ AI ชอบเติม "ผลิตภัณฑ์ของคลินิก..." เอง: ลบทิ้ง
+                chapters = [{"title": c["title"], "content": report_safety.drop_product_mentions(c["content"])}
+                            for c in chapters]
+        editions[key] = chapters
 
-    return {"success": False, "reason": "invalid_json", **meta}
+    # ฉบับแพทย์และคนไข้ต้องมี ฉบับ Omics ถ้าไม่มี Django ใช้ฉบับไม่ใช้ AI แทน
+    if editions.get("physician") and editions.get("patient"):
+        editions.setdefault("multiomics", [])
+        return {"success": True, "editions": editions, "has_omics": req.has_omics,
+                "failed_editions": failures, **meta}
+    return {"success": False, "reason": failures.get("physician") or failures.get("patient") or "invalid_json", **meta}
+
+
+REPORT_EDITION_MAX_TOKENS = 4500
+
+REPORT_COMMON_RULES = (
+    "กฎเด็ดขาดทุกฉบับ:\n"
+    "- เขียนภาษาไทยทั้งฉบับ (ใช้ศัพท์แพทย์/ชื่อยา/ชื่อแล็บภาษาอังกฤษในวงเล็บหรือในประโยคได้) ห้ามเขียนทั้งบทเป็นภาษาอังกฤษ\n"
+    "- ใช้เฉพาะข้อมูลที่ให้มา ห้ามสร้างตัวเลข ผลแล็บ อาการ ประวัติ หรือการวินิจฉัยที่ไม่มีในข้อมูล ถ้าไม่มีข้อมูลให้เขียนว่ายังไม่มีข้อมูล\n"
+    "- คะแนน 39 แกนเป็นการประเมินเชิงระบบของคลินิก ไม่ใช่ผลแล็บ ใช้ชื่อแกนตามที่ให้มาเท่านั้น\n"
+    "- ห้ามเขียนว่าผลิตภัณฑ์ สมุนไพร หรือตำรับใด 'ช่วย' 'ลด' 'ปรับ' 'รักษา' 'ฟื้นฟู' โรค อาการ หรือค่าแล็บ "
+    "(ตารางจับคู่แกนกับผลิตภัณฑ์ไม่ใช่หลักฐานประสิทธิผล) ยาแผนปัจจุบันที่แพทย์สั่ง อธิบายหน้าที่ของยาได้ตามจริง\n"
+    "- ห้ามสั่งยาใหม่ ห้ามเปลี่ยนขนาดยา การตัดสินใจเป็นของแพทย์\n"
+    "- แต่ละบทต้องละเอียด: อย่างน้อย 4–8 ประโยค หรือข้อย่อย 4 ข้อขึ้นไป ขึ้นบรรทัดใหม่ด้วย \\n และใช้ \"- \" นำหน้าข้อย่อย ไม่ใช้ markdown (** #)\n"
+    "- ตอบเป็น JSON object เท่านั้น: {\"chapters\": [{\"title\": \"...\", \"content\": \"...\"}]} ห้ามมี code fence"
+)
+
+REPORT_PHYSICIAN_SPEC = (
+    "คุณคือแพทย์ผู้เขียนรายงาน TSPI Precision Medicine ฉบับแพทย์ (Physician Edition) สำหรับแพทย์ผู้รักษาอ่าน\n"
+    "เขียน 5 บท ตามหัวข้อนี้ทุกบท และกำกับสถานะหลักฐานท้ายข้อความ: [MEASURED] ค่าที่วัดจริง, [DERIVED] คำนวณ/คะแนนแกน, "
+    "[CLINICAL_INFERENCE] ข้ออนุมานทางคลินิก, [HYPOTHESIS] สมมติฐาน, [NOT_AVAILABLE] ยังไม่มีข้อมูล\n"
+    "บทที่ 1 'ข้อควรระวังด้านความปลอดภัยและสัญญาณเตือน (Safety & Red Flags)': ต้องเป็นบทแรก "
+    "ไล่ทุกข้อที่อาจอันตรายหรือต้องตัดสินใจเร็ว เช่น อาการหรือผลที่บ่งชี้เลือดออก (ถ่ายดำ อาเจียนเป็นเลือด ร่วมกับโลหิตจาง) "
+    "หมดสติ/เกือบหมดสติ การหยุดหรือลดยาโรคเรื้อรังเอง ความดันหรือน้ำตาลยังคุมไม่ได้ ผลข้างเคียงยาที่ต้องเฝ้าระวัง "
+    "และคำเตือนในความเห็นแพทย์ทุกข้อ ถ้าข้อใดไม่มีในเคสไม่ต้องเขียน แต่ห้ามข้ามข้อที่มี\n"
+    "บทที่ 2 'สรุปประวัติและการตรวจร่างกาย': อาการสำคัญ ประวัติปัจจุบันตามลำดับเวลา โรคประจำตัว ยาเดิม/ยาปัจจุบัน ประวัติแพ้ "
+    "ประวัติครอบครัวและปัจจัยเสี่ยง สัญญาณชีพ ผลตรวจร่างกายที่สำคัญ\n"
+    "บทที่ 3 'ผลตรวจทางห้องปฏิบัติการและการแปลผล': ทุกค่าที่มีพร้อมหน่วยและเกณฑ์ บอกว่าผิดปกติอย่างไร สอดคล้องกับภาวะใด "
+    "และระบุผลตรวจที่ยังขาดซึ่งควรมีเพื่อยืนยันหรือเพื่อความปลอดภัย\n"
+    "บทที่ 4 'วิเคราะห์ 39 แกนชีวภาพที่ผิดปกติ': ไล่ทุกแกนที่คะแนน >= 60 จากมากไปน้อย แต่ละแกนเขียนชื่อเต็ม คะแนน "
+    "อาการ/ผลตรวจในเคสที่สนับสนุน และถ้าไม่เห็นความเชื่อมโยงให้เขียนว่า 'ยังไม่พบความเชื่อมโยงชัดเจน ควรประเมินเพิ่ม' "
+    "แล้วสรุปความเชื่อมโยงระหว่างแกน [DERIVED]/[HYPOTHESIS]\n"
+    "บทที่ 5 'แผนการดูแล การติดตาม และข้อมูลที่ยังขาด': ทวนแผนที่แพทย์สั่งตามจริง (ยา ขนาดยาตามที่แพทย์บันทึก อาหาร การตรวจนัด) "
+    "จุดที่ต้องติดตาม ช่วงเวลานัด และรายการข้อมูล/ผลตรวจที่ควรขอเพิ่ม "
+    "(โมดูลพฤกษเคมีที่ระบบจับคู่ได้ ให้เขียนแยกว่าเป็น 'ตัวเลือกจากการจับคู่ของระบบ รอแพทย์พิจารณา' ไม่ใช่สิ่งที่สั่งแล้ว)"
+)
+
+REPORT_PATIENT_SPEC = (
+    "คุณคือแพทย์ที่เขียนรายงานสุขภาพฉบับคนไข้ (Patient Edition) ให้ผู้ป่วยและครอบครัวอ่าน ภาษาไทยสุภาพ อบอุ่น เข้าใจง่าย "
+    "เรียกผู้ป่วยว่า 'คุณ' อธิบายศัพท์แพทย์เป็นภาษาง่ายเสมอ\n"
+    "เขียน 7 บท ตามหัวข้อนี้ทุกบท:\n"
+    "บทที่ 1 'ภาพรวมสุขภาพของคุณ': สรุปเรื่องที่มาพบแพทย์และสถานะตอนนี้\n"
+    "บทที่ 2 'อาการและสิ่งที่แพทย์ตรวจพบ': อาการที่เล่า ผลตรวจร่างกายและสัญญาณชีพ อธิบายว่าแต่ละอย่างหมายถึงอะไร\n"
+    "บทที่ 3 'ผลตรวจเลือดและความหมาย': อธิบายผลที่มีทีละรายการแบบง่าย ๆ บอกว่าสูง/ต่ำกว่าปกติอย่างไร ถ้ายังไม่มีผลให้บอกว่ากำลังรอผล\n"
+    "บทที่ 4 'ภาวะที่แพทย์ประเมินและระบบร่างกายที่ต้องดูแล': อธิบายภาวะตามที่แพทย์บันทึกไว้เท่านั้น "
+    "และเล่าระบบร่างกายที่ผลประเมินชี้ว่าควรดูแลเป็นภาษาธรรมดา (เช่น ระบบการอักเสบ ระบบลำไส้ ระบบฮอร์โมน)\n"
+    "บทที่ 5 'แผนการดูแลจากแพทย์': ยาที่แพทย์สั่งและหน้าที่ของยา (บอกชื่อยาได้ ห้ามใส่ตัวเลขขนาดยา) อาหาร การปฏิบัติตัว การตรวจที่นัดไว้\n"
+    "บทที่ 6 'อาการเตือนที่ต้องรีบกลับมาพบแพทย์': ระบุอาการเฉพาะของเคสนี้ให้ชัดเป็นข้อ ๆ\n"
+    "บทที่ 7 'สิ่งที่คุณทำได้และการนัดติดตาม': สิ่งที่ทำได้เองทุกวัน และนัดครั้งถัดไป\n"
+    "กฎฉบับคนไข้เพิ่มเติม:\n"
+    "- ห้ามมีรหัสแกน (Axis, AXIS_1, A8) ห้ามมีคะแนน /100 ห้ามมีแท็ก [MEASURED] [HYPOTHESIS] ฯลฯ\n"
+    "- ห้ามเอ่ยชื่อผลิตภัณฑ์ ตำรับ สมุนไพร หรืออาหารเสริมของคลินิก ถ้า SOAP Plan มีผลิตภัณฑ์ ให้เขียนแค่ว่า "
+    "'ผลิตภัณฑ์ของคลินิกตามที่แพทย์พิจารณา' และห้ามบอกว่าช่วยอะไร ถ้า SOAP Plan ไม่มีผลิตภัณฑ์ ห้ามพูดถึงผลิตภัณฑ์เลย "
+    "(รายการ 'โมดูลพฤกษเคมีที่จับคู่ได้' เป็นการจับคู่ของระบบ ไม่ใช่สิ่งที่แพทย์สั่ง)\n"
+    "- วันนัดและช่วงเวลาติดตามต้องตรงกับที่แพทย์เขียนไว้เท่านั้น\n"
+    "- ห้ามบอกว่าอาการรุนแรง (หมดสติ เกือบหมดสติ ถ่ายดำ เลือดออก เจ็บหน้าอก ก้อนโต) เป็นเรื่องปกติ และห้ามปลอบใจเกินกว่าที่แพทย์บันทึก "
+    "ถ้าแพทย์ให้ติดตาม ให้เขียนว่าต้องติดตาม\n"
+    "- ห้ามใส่ตัวเลขขนาดยา (เช่น 10 มก.)"
+)
+
+REPORT_OMICS_SPEC_NONE = (
+    "คุณคือนักชีววิทยาระบบที่เขียนรายงาน Multi-Omics Edition สำหรับแพทย์ ผู้ป่วยรายนี้ยังไม่มีผลตรวจ Omics ใด ๆ "
+    "(ไม่มี NGS/Genomics, Microbiome, Metabolomics, Proteomics) ห้ามเดาหรือบรรยายผล Omics เด็ดขาด\n"
+    "เขียน 3 บท:\n"
+    "บทที่ 1 'ความพร้อมของข้อมูล Omics (Omics Readiness & Missing Datasets)': ไล่ทีละชุดข้อมูลที่ยังไม่มี "
+    "(Genomics/Pharmacogenomics, Gut Microbiome, Metabolomics/Organic acids, Inflammatory/Proteomics panel) "
+    "บอกว่าแต่ละชุดจะตอบคำถามอะไรได้ในเคสนี้ [NOT_AVAILABLE]\n"
+    "บทที่ 2 'การตรวจ Omics ที่มีประโยชน์ทางคลินิกสำหรับเคสนี้ (Clinical Utility)': เรียงลำดับการตรวจที่คุ้มค่าที่สุด 3–5 รายการ "
+    "แต่ละรายการบอกเหตุผลที่ผูกกับอาการ ผลแล็บ หรือแกนที่ผิดปกติในเคส และบอกว่าผลจะเปลี่ยนการดูแลอย่างไร [CLINICAL_INFERENCE]\n"
+    "บทที่ 3 'สมมติฐานจากลักษณะทางคลินิก (Phenotype-based Inferences)': ทุกแกนที่คะแนน >= 60 เขียนชื่อเต็ม คะแนน "
+    "สมมติฐานกลไกที่เป็นไปได้ และการตรวจที่จะยืนยันหรือหักล้าง กำกับ [HYPOTHESIS] ทุกข้อ และย้ำว่ายังไม่มีผล Omics ยืนยัน"
+)
+
+REPORT_OMICS_SPEC_FULL = (
+    "คุณคือนักชีววิทยาระบบที่เขียนรายงาน Multi-Omics Edition สำหรับแพทย์ ผู้ป่วยมีข้อมูล Omics จริงตามที่ให้มา\n"
+    "เขียน 5 บท: Genomics & Pharmacogenomics, Gut Microbiome, Metabolomics, Mitochondrial & Energy, Network Mapping กับ 39 แกน "
+    "ใช้เฉพาะผลที่มีจริง ชุดไหนไม่มีให้เขียน [NOT_AVAILABLE] และกำกับสถานะหลักฐานทุกข้อ"
+)
+
+
+def _soap_plan_line(summary: str) -> str:
+    m = re.search(r"^SOAP Plan:\s*(.*)$", summary or "", flags=re.MULTILINE)
+    return m.group(1) if m else ""
+
+
+def _report_edition_prompt(key: str, has_omics: bool) -> str:
+    spec = {"physician": REPORT_PHYSICIAN_SPEC, "patient": REPORT_PATIENT_SPEC,
+            "multiomics": REPORT_OMICS_SPEC_FULL if has_omics else REPORT_OMICS_SPEC_NONE}[key]
+    return f"{spec}\n\n{REPORT_COMMON_RULES}"
+
+
+def _parse_report_chapters(raw: str) -> List[Dict[str, str]]:
+    """รับ {"chapters": [...]} หรือ [...] หรือ {"<ชื่อฉบับ>": [...]} คืนรายการบทที่มีเนื้อหา"""
+    if not raw:
+        return []
+    clean = raw.strip()
+    if clean.startswith("```"):
+        clean = re.sub(r"^```(?:json)?\s*|\s*```$", "", clean)
+    data: Any = None
+    pairs = [("{", "}"), ("[", "]")]
+    if "[" in clean and ("{" not in clean or clean.find("[") < clean.find("{")):
+        pairs.reverse()  # รายการบทเปล่า ๆ [...] ไม่ใช่ object ตัวแรกในรายการ
+    for opener, closer in pairs:
+        start, end = clean.find(opener), clean.rfind(closer)
+        if start != -1 and end > start:
+            try:
+                data = json.loads(clean[start:end + 1])
+                break
+            except Exception:
+                continue
+    if isinstance(data, dict):
+        data = data.get("chapters") or next((v for v in data.values() if isinstance(v, list)), None)
+    if not isinstance(data, list):
+        return []
+    chapters = []
+    for ch in data:
+        if not isinstance(ch, dict):
+            continue
+        title, content = str(ch.get("title") or "").strip(), ch.get("content")
+        if isinstance(content, list):
+            content = "\n".join(f"- {c}" if isinstance(c, str) else json.dumps(c, ensure_ascii=False) for c in content)
+        content = str(content or "").strip()
+        if title or content:
+            chapters.append({"title": title, "content": content})
+    return chapters
 
 
 class CDSSQueryRequest(BaseModel):

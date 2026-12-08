@@ -234,6 +234,7 @@ class AIJob(models.Model):
         VISIT_SOAP = 'visit_soap', 'ร่าง SOAP จากการซักประวัติที่คลินิก'
         AXES_SUGGEST = 'axes_suggest', 'ร่างคะแนน 39 แกนจากการตรวจล่าสุด'
         REPORT_COMPOSE = 'report_compose', 'เขียน Precision Report 3 ฉบับ'
+        COPILOT_ANSWER = 'copilot_answer', 'ตอบคำถามแพทย์ใน AI Copilot'
 
     class Status(models.TextChoices):
         QUEUED = 'queued', 'รอคิว'

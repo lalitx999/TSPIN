@@ -431,6 +431,10 @@ function handleSendQuery(e) {
     eventSource.onmessage = function(event) {
         try {
             const data = JSON.parse(event.data);
+            if (data.status && isFirstChunk) {
+                // สถานะคิวเครื่อง AI ในคลินิก (ไม่ใช่ส่วนของคำตอบ)
+                streamContent.innerHTML = '<span class="text-primary d-flex align-items-center gap-2"><i class="fas fa-spinner fa-spin"></i> ' + escapeHtml(data.status) + '</span>';
+            }
             if (data.chunk) {
                 if (isFirstChunk) {
                     streamContent.innerHTML = "";
@@ -438,7 +442,7 @@ function handleSendQuery(e) {
                 }
                 accumulatedText += data.chunk;
                 // Render text with line breaks
-                streamContent.innerHTML = accumulatedText.replace(/\n/g, '<br>');
+                streamContent.innerHTML = escapeHtml(accumulatedText).replace(/\n/g, '<br>');
                 container.scrollTop = container.scrollHeight;
             }
 

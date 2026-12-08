@@ -164,6 +164,10 @@ class Worker:
         """เขียน Precision Report 3 ฉบับ (แพทย์/คนไข้/Omics) จากสรุปเวชระเบียนที่ลบตัวตนแล้ว ใช้เวลานาน 1–3 นาที"""
         return self._post_local_json('/api/v1/reports/compose', payload)
 
+    def run_copilot_answer(self, payload: dict) -> dict:
+        """ตอบคำถามแพทย์ใน AI Copilot (คำถาม/บริบท EMR ถูกลบชื่อ/HN มาแล้วจาก VPS) ใช้เวลา 30–120 วินาที"""
+        return self._post_local_json('/api/ai/cdss/query', payload)
+
     def _post_local_json(self, path: str, payload: dict) -> dict:
         started = time.monotonic()
         status, data = http_json(
@@ -215,6 +219,8 @@ class Worker:
                 result = self.run_axes_suggest(job.get('payload') or {})
             elif kind == 'report_compose':
                 result = self.run_report_compose(job.get('payload') or {})
+            elif kind == 'copilot_answer':
+                result = self.run_copilot_answer(job.get('payload') or {})
             else:
                 result = {'success': False, 'error': f'worker ไม่รู้จักงานชนิด {kind}'}
         except (urllib.error.URLError, OSError, ValueError) as e:

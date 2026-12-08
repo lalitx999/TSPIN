@@ -33,8 +33,10 @@ def enqueue_intake_soap(box, user, payload: Dict[str, Any]) -> AIJob:
     return enqueue(AIJob.Kind.INTAKE_SOAP, box, user, payload)
 
 
-def enqueue(kind: str, box, user, payload: Dict[str, Any], patient=None, analysis=None) -> AIJob:
+def enqueue(kind: str, box, user, payload: Dict[str, Any], patient=None, analysis=None,
+            dedupe: bool = True) -> AIJob:
     """
+    dedupe=False: ทุกครั้งเป็นงานใหม่ (คำถาม Copilot แต่ละข้อไม่ใช่งานเดียวกัน)
     สร้างงานของกล่องนี้ ถ้ามีงานชนิดเดียวกันค้างอยู่: งานที่ยังรอคิวอัปเดตข้อมูลเป็นชุดล่าสุด
     (เช่น แก้ประวัติแล้วกดใหม่) ส่วนงานที่เครื่อง AI กำลังทำอยู่ใช้งานเดิม (กดซ้ำไม่เข้าคิวซ้ำ)
     """
@@ -47,7 +49,7 @@ def enqueue(kind: str, box, user, payload: Dict[str, Any], patient=None, analysi
             target = {'patient': patient, 'box__isnull': True, 'analysis__isnull': True}
         existing = (AIJob.objects.select_for_update()
                     .filter(kind=kind, status__in=AIJob.PENDING_STATUSES, **target)
-                    .first())
+                    .first()) if dedupe else None
         if existing:
             if existing.status == AIJob.Status.QUEUED and existing.payload != payload:
                 existing.payload = payload
@@ -189,7 +191,15 @@ def complete(job_id, worker_id: str, data: Dict[str, Any]) -> Tuple[bool, str]:
             ok, error = True, ''
         else:
             error = 'ร่างคะแนน 39 แกนอ่านไม่ได้'
-
+    elif job.kind == AIJob.Kind.COPILOT_ANSWER and data.get('success'):
+        answer = str(data.get('answer') or '').strip()
+        if answer:
+            # คำตอบเก็บไว้ให้หน้าแชตดึงไปแสดง (เกิดจาก payload ที่ลบชื่อ/HN แล้ว)
+            result['answer'] = answer[:COPILOT_ANSWER_MAX_CHARS]
+            result['mode'] = str(data.get('mode') or '')[:30]
+            ok, error = True, ''
+        else:
+            error = 'เครื่อง AI ตอบกลับว่างเปล่า'
 
     job.result = result
     if ok:
@@ -234,6 +244,7 @@ def clean_axes_result(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 REPORT_KEYS = ('physician', 'patient', 'multiomics')
+COPILOT_ANSWER_MAX_CHARS = 12000
 
 
 def clean_report_result(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:

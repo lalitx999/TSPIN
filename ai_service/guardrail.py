@@ -175,6 +175,15 @@ class ClinicalGuardrail:
             "guardrail_status": "PASS" if not has_violations and not unverified_citations else "FLAGGED"
         }
 
+    @staticmethod
+    def _looks_like_item_list(name: str) -> bool:
+        """'Axis 15: Kerra, NAC, Vitamin C' คือรายการผลิตภัณฑ์/สาร ไม่ใช่ชื่อแกน จึงไม่ควรเตือนว่าชื่อแกนผิด"""
+        name = (name or "").strip()
+        # 'Axis 15 (72/100)' / 'Axis 8: คะแนน 68' คือคะแนน ไม่ใช่ชื่อแกน
+        if re.fullmatch(r"(?:คะแนน|score)?\s*[\d\s./%:,\-]+(?:คะแนน|points?)?", name, flags=re.IGNORECASE):
+            return True
+        return name.startswith(("-", "•")) or name.count(",") + name.count("،") + name.count("、") >= 2
+
     @classmethod
     def validate_domain_axis_grounding(
         cls,
@@ -219,7 +228,7 @@ class ClinicalGuardrail:
             a_name = (m.group(2) or m.group(3) or "").strip()
             if a_num not in official_axes:
                 issues.append(f"พบ 'Axis {a_num}: {a_name}' ซึ่งไม่มีในคลังความรู้ (มีเฉพาะ Axis 1–{len(official_axes)})")
-            elif a_name:
+            elif a_name and not cls._looks_like_item_list(a_name):
                 allowed = [official_axes[a_num]]
                 if csv_axis_titles and a_num in csv_axis_titles:
                     allowed.append(csv_axis_titles[a_num])

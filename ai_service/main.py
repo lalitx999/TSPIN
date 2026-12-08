@@ -1699,6 +1699,38 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
 
 class CDSSQueryRequest(BaseModel):
     query: str = Field(..., description="คำถามโครงสร้างคลังความรู้ หรือเคส/โจทย์ที่ต้องการร่างตัวเลือก")
+    context: str = Field(default="", description="บริบทผู้ป่วยจาก EMR ที่ลบข้อมูลระบุตัวตนแล้ว (จาก AI Physician Copilot)")
+    knowledge: str = Field(default="", description="เอกสารจากคลังความรู้ของคลินิกที่เกี่ยวข้อง")
+
+
+# กติกาที่ใส่ทุกโหมด: กันอ้างเกินจริง และกันการเอารายชื่อผลิตภัณฑ์มาวางตำแหน่งชื่อแกน (ตัวตรวจจะเตือนผิด)
+CDSS_EVIDENCE_RULES = (
+    "กติกาเพิ่มเติม:\n"
+    "- สถานะในตาราง ('ตรงขอบเขต', 'อนุมาน—ยังไม่ยืนยัน', 'ระบุในแกนโดยตรง') บอกแค่ความสอดคล้องของชื่อ/ขอบเขตในเอกสาร "
+    "ไม่ใช่หลักฐานว่าผลิตภัณฑ์ได้ผลทางคลินิก ห้ามเขียนว่า 'ยืนยันแล้ว' 'ได้ผล' หรือ 'รักษาได้'\n"
+    "- ถ้าอ้างงานวิจัยจากคลังความรู้ ต้องบอกระดับหลักฐานเสมอ เช่น ในหลอดทดลอง / สัตว์ทดลอง / ในคน\n"
+    "- เขียนชื่อแกนเต็มตามผังเสมอ เช่น 'Axis 15: Detoxification & Cellular Defense' แล้วค่อยใส่หมวด/ผลิตภัณฑ์ในบรรทัดถัดไป "
+    "ห้ามเขียน 'Axis N: <รายชื่อผลิตภัณฑ์>'\n"
+    "- ห้ามวินิจฉัยโรค ห้ามสั่งยาหรือขนาดยา แพทย์เป็นผู้ตัดสินใจ"
+)
+
+
+def _with_copilot_context(prompt: str, req: "CDSSQueryRequest") -> str:
+    """แนบบริบทผู้ป่วย (ลบตัวตนซ้ำอีกชั้น) และเอกสารคลินิก แล้วต่อท้ายด้วยกติกาหลักฐาน"""
+    blocks = []
+    context = TextDeidentifier.sanitize((req.context or "").strip())["sanitized_text"] if req.context else ""
+    if context.strip():
+        blocks.append(f"=== บริบทผู้ป่วยจาก EMR (ลบข้อมูลระบุตัวตนแล้ว) ===\n{context.strip()[:3500]}")
+        # EMR มักเขียนแค่เลขแกน โมดเลจะเดาชื่อผิด จึงแนบชื่อทางการของทุกแกนที่ถูกอ้างถึงในบริบท
+        axis_nums = sorted({int(n) for n in re.findall(r"\bAxis\s*(\d{1,2})\b", context, flags=re.IGNORECASE)
+                            if int(n) in axis_registry.OFFICIAL_39_AXES})
+        if axis_nums:
+            names = "\n".join(f"- Axis {n}: {axis_registry.OFFICIAL_39_AXES[n]}" for n in axis_nums)
+            blocks.append("=== ชื่อทางการของแกนที่อยู่ในบริบทผู้ป่วย (ใช้ชื่อนี้เท่านั้น และพิจารณาแกนเหล่านี้ก่อน) ===\n"
+                          + names)
+    if (req.knowledge or "").strip():
+        blocks.append(f"=== เอกสารจากคลังความรู้ของคลินิก (ใช้ระดับหลักฐานตามที่เขียนไว้) ===\n{req.knowledge.strip()[:3000]}")
+    return "\n\n".join(blocks + [prompt, CDSS_EVIDENCE_RULES])
 
 
 @app.post("/api/ai/cdss/query")
@@ -1749,6 +1781,7 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
             f"=== หลักฐานจากไฟล์ที่เกี่ยวข้อง ===\n{evidence_block}\n\n"
             f"=== คำถาม (จงตอบให้ละเอียด ครบถ้วน ตรงตามผังต้นฉบับ และระบุแหล่งอ้างอิง) ===\n{q_text}"
         )
+        usr_prompt = _with_copilot_context(usr_prompt, req)
         res = await gateway.call_ollama_chat(
             messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": usr_prompt}],
             temperature=0.05,
@@ -1781,6 +1814,7 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
             f"=== หลักฐานจากไฟล์ที่เกี่ยวข้อง ===\n{evidence_block}\n\n"
             f"=== ข้อความ/คำถามทั่วไปจากผู้ใช้ ===\n{clean_q}"
         )
+        g_usr = _with_copilot_context(g_usr, req)
         res = await gateway.call_ollama_chat(
             messages=[{"role": "system", "content": g_sys}, {"role": "user", "content": g_usr}],
             temperature=0.1,
@@ -1835,6 +1869,7 @@ async def cdss_query_endpoint(req: CDSSQueryRequest):
         "ห้ามแก้หรือแต่งชื่อ DOMAIN / Axis ใหม่ ห้ามนำชื่อหมวดผลิตภัณฑ์มาตั้งเป็นชื่อ DOMAIN หรือ Axis "
         "และให้เติมเฉพาะความเชื่อมโยงกับข้อมูลในเคส สถานะตามตาราง และ [ไฟล์: ... | ส่วนที่ ...] จากหลักฐาน"
     )
+    usr_prompt = _with_copilot_context(usr_prompt, req)
     res = await gateway.call_ollama_chat(
         messages=[{"role": "system", "content": sys_prompt}, {"role": "user", "content": usr_prompt}],
         temperature=0.05,

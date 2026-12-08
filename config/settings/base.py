@@ -266,6 +266,8 @@ AI_WORKER_TOKEN = os.environ.get('AI_WORKER_TOKEN', '').strip()
 AI_JOB_STALE_MINUTES = int(os.environ.get('AI_JOB_STALE_MINUTES', '10') or 10)
 AI_JOB_MAX_ATTEMPTS = int(os.environ.get('AI_JOB_MAX_ATTEMPTS', '3') or 3)
 AI_WORKER_OFFLINE_SECONDS = int(os.environ.get('AI_WORKER_OFFLINE_SECONDS', '90') or 90)
+# AI Copilot รอคำตอบจากเครื่อง AI ในคลินิกนานสุดกี่วินาที (หน้าแชตเปิดค้างระหว่างรอ)
+AI_COPILOT_WAIT_SECONDS = int(os.environ.get('AI_COPILOT_WAIT_SECONDS', '240') or 240)
 
 # Blanks LLM provider keys during tests so the suite never calls paid APIs
 TEST_RUNNER = 'config.test_runner.OfflineAITestRunner'

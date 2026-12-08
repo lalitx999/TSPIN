@@ -80,8 +80,21 @@ def copilot_stream_chat_view(request):
         user_agent=request.META.get('HTTP_USER_AGENT', '')[:500]
     )
 
+    # 4b. โหมดคิว: ให้เครื่อง AI ในคลินิกตอบ (ลบชื่อ/HN ออกจากคำถามและบริบทก่อนใส่คิว)
+    from intelligence import copilot_queue
+    patient_obj = None
+    if patient_id and copilot_queue.queue_mode():
+        from patients.models import Patient
+        patient_obj = Patient.objects.filter(pk=patient_id).first()
+    queued = copilot_queue.stream_answer(request.user, user_query, patient_obj, ctx_data.get('context_text') or '')
+
     # 5. Generator yielding SSE Tokens from FastAPI
     def sse_proxy_generator() -> Generator[str, None, None]:
+        if queued is not None:
+            yield from queued
+            return
+        if copilot_queue.queue_mode():
+            yield copilot_queue._sse({'chunk': copilot_queue.OFFLINE_NOTICE, 'done': False})
         fastapi_url = f"{settings.AI_SERVICE_URL}/api/v1/copilot/stream"
         payload = {
             "message": user_query,

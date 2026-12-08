@@ -150,7 +150,8 @@ class ClinicalCopilotEngine:
         cls, 
         query: str, 
         patient: Patient = None, 
-        latest_record: BiologicalRecord = None
+        latest_record: BiologicalRecord = None,
+        user=None,
     ) -> Generator[str, None, None]:
         """
         สร้างคำตอบวิเคราะห์ทางการแพทย์เชิงกลไกแบบ Real-time Stream
@@ -163,6 +164,8 @@ class ClinicalCopilotEngine:
         # 1. เตรียมบริบทคลินิกจาก Single Source of Truth + KnowledgeDocument ที่คลินิกนำเข้า
         ctx_data = CopilotContextBuilder.build_context(patient_id=patient.pk if patient else None)
         context_text = ctx_data.get('context_text', '')
+        emr_context_text = context_text
+        kb_text_for_ai = ''
 
         matched_kb_docs = []
         try:
@@ -181,9 +184,19 @@ class ClinicalCopilotEngine:
                         f"- {d.title} ({d.source_name or 'Clinic KB'}): {d.content[:350]}"
                         for d in matched_kb_docs
                     ]
-                    context_text = f"{context_text}\n\n[คลังองค์ความรู้เพิ่มเติมของคลินิก]:\n" + "\n".join(kb_lines)
+                    kb_text_for_ai = "\n".join(kb_lines)
+                    context_text = f"{context_text}\n\n[คลังองค์ความรู้เพิ่มเติมของคลินิก]:\n" + kb_text_for_ai
         except Exception:
             matched_kb_docs = []
+
+        # 1b. โหมดคิว (VPS): ให้เครื่อง AI ในคลินิกตอบจริง — ถ้าเครื่องออฟไลน์ แจ้งชัดว่าคำตอบไม่ได้ใช้ AI
+        from intelligence import copilot_queue
+        queued = copilot_queue.stream_answer(user, query, patient, emr_context_text, kb_text_for_ai)
+        if queued is not None:
+            yield from queued
+            return
+        if copilot_queue.queue_mode():
+            yield copilot_queue._sse({'chunk': copilot_queue.OFFLINE_NOTICE, 'done': False})
 
         # 2. พยายามเรียก Streaming ผ่าน FastAPI AI Microservice ก่อน
         fastapi_url = f"{settings.AI_SERVICE_URL}/api/v1/copilot/stream"

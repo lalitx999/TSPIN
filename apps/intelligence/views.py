@@ -164,7 +164,8 @@ def ai_physician_stream_api(request):
     generator = ClinicalCopilotEngine.generate_streaming_consultation(
         query=query,
         patient=patient,
-        latest_record=latest_record
+        latest_record=latest_record,
+        user=request.user,
     )
 
     response = StreamingHttpResponse(generator, content_type='text/event-stream')

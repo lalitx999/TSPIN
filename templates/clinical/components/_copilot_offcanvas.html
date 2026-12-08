@@ -377,6 +377,11 @@
                             if (!jsonStr) continue;
                             try {
                                 const parsed = JSON.parse(jsonStr);
+                                if (parsed.status && isFirstChunk) {
+                                    // สถานะคิวเครื่อง AI ในคลินิก (ไม่ใช่ส่วนของคำตอบ)
+                                    aiBubble.innerHTML = '<span class="text-muted"><i class="fas fa-spinner fa-spin me-1"></i></span>';
+                                    aiBubble.firstChild.appendChild(document.createTextNode(parsed.status));
+                                }
                                 if (parsed.chunk) {
                                     if (isFirstChunk) {
                                         aiBubble.innerHTML = '';
@@ -385,14 +390,16 @@
                                     fullResponseText += parsed.chunk;
                                     
                                     // Simple markdown-to-HTML parser for real-time streaming
+                                    // escape ก่อน: คำตอบมาจากโมเดล ห้ามให้แทรก HTML/สคริปต์ได้
                                     let formatted = fullResponseText
+                                        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
                                         .replace(/\n\n/g, '<br><br>')
                                         .replace(/\n/g, '<br>')
                                         .replace(/### (.*?)(<br>|$)/g, '<h3>$1</h3>')
                                         .replace(/#### (.*?)(<br>|$)/g, '<h4>$1</h4>')
                                         .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
                                         .replace(/`([^`]+)`/g, '<code class="bg-light text-success px-1 rounded">$1</code>')
-                                        .replace(/> (.*?)(<br>|$)/g, '<blockquote>$1</blockquote>');
+                                        .replace(/&gt; (.*?)(<br>|$)/g, '<blockquote>$1</blockquote>');
 
                                     aiBubble.innerHTML = formatted + '<span class="copilot-cursor"></span>';
                                     scrollToBottom();

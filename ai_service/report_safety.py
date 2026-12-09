@@ -60,7 +60,12 @@ def _product_regex():
         return None
     parts = []
     for n in names:
-        esc = re.escape(n).replace(r"\ ", r"\s+")
+        if re.match(r"[A-Za-z0-9]", n):
+            # "hepa1" ต้องจับ "Hepa-1", "Hepa 1", "HEPA_1" ด้วย: ยอมให้มีตัวคั่นตรงรอยต่อตัวอักษร-ตัวเลข
+            pieces = re.split(r"(?<=[A-Za-z])(?=\d)|(?<=\d)(?=[A-Za-z])", n)
+            esc = r"[\s\-_]?".join(re.escape(p).replace(r"\ ", r"\s+") for p in pieces)
+        else:
+            esc = re.escape(n).replace(r"\ ", r"\s+")
         if re.match(r"[A-Za-z0-9]", n):
             parts.append(rf"(?<![A-Za-z0-9]){esc}(?![A-Za-z0-9])")
         else:
@@ -75,16 +80,23 @@ _CLAIM_AFTER_PRODUCT = re.compile(
 )
 
 
+# "ใช้ตำรับของคลินิกแทนการใช้ยาเดิมทั้งหมด" = อ้างว่าผลิตภัณฑ์ทดแทนยา (แพทย์ห้าม): ตัดวลี "แทน...ยา..." ออก
+_PRODUCT_MENTION_RX = re.compile(r"ผลิตภัณฑ์|สมุนไพร|ตำรับ")
+_REPLACES_DRUGS = re.compile(r"\s*(?:เพื่อ)?(?:ใช้)?(?:ทด)?แทน(?:การ(?:ใช้|รับประทาน|ทาน))?ยา(?:แผนปัจจุบัน)?(?:เดิม)?(?:ทั้งหมด)?")
+
+
 def strip_products(text: str) -> str:
     """แทนชื่อผลิตภัณฑ์ด้วยข้อความกลาง รวมรายการชื่อหลายตัวเป็นข้อความเดียว และตัดคำอ้างผลที่ตามหลัง"""
     if not text:
         return text or ""
+    text = "\n".join(_REPLACES_DRUGS.sub("", ln) if _PRODUCT_MENTION_RX.search(ln) else ln
+                     for ln in text.split("\n"))
     rx = _product_regex()
     if rx is None or not rx.search(text):
         return text
     out = rx.sub(_TOKEN, text)
     # "KS, Kerra และ Minoza" -> ตัวเดียว
-    out = re.sub(rf"{_TOKEN}(?:\s*(?:,|และ|หรือ|/|&|\+)\s*{_TOKEN})+", _TOKEN, out)
+    out = re.sub(rf"{_TOKEN}(?:\s*(?:,|และ|หรือ|กับ|/|&|\+)\s*{_TOKEN})+", _TOKEN, out)
     # "(เช่น KS)" / "(KS)" -> ตัดวงเล็บทิ้ง เหลือคำบรรยายก่อนหน้า
     out = re.sub(rf"\s*\(\s*(?:เช่น|ได้แก่|คือ)?\s*{_TOKEN}\s*\)", "", out)
     # ประโยคที่มีผลิตภัณฑ์: ตัดส่วน "เพื่อลด/ช่วยปรับ ..." ที่ตามหลัง
@@ -92,11 +104,17 @@ def strip_products(text: str) -> str:
     for line in out.split("\n"):
         if _TOKEN in line or "สมุนไพร" in line or "ตำรับ" in line or "ผลิตภัณฑ์" in line:
             line = _CLAIM_AFTER_PRODUCT.sub("", line)
+            line = _REPLACES_DRUGS.sub("", line)
         lines.append(line)
     out = "\n".join(lines)
     out = re.sub(rf"(?:เช่น|ได้แก่)\s*{_TOKEN}", PRODUCT_PLACEHOLDER, out)
     out = out.replace(_TOKEN, PRODUCT_PLACEHOLDER)
+    # "ผลิตภัณฑ์ตามที่แพทย์พิจารณา <ข้อความกลาง>" (AI เขียนข้อความกลางเองแล้วตามด้วยชื่อ) -> ข้อความกลางครั้งเดียว
+    out = re.sub(rf"ผลิตภัณฑ์(?:ของคลินิก)?ตามที่แพทย์พิจารณา(?!\S)\s*{re.escape(PRODUCT_PLACEHOLDER)}", PRODUCT_PLACEHOLDER, out)
     out = re.sub(rf"({re.escape(PRODUCT_PLACEHOLDER)})(\s*{re.escape(PRODUCT_PLACEHOLDER)})+", r"\1", out)
+    # "<ข้อความกลาง>อย่างต่อเนื่อง, <ข้อความกลาง> และ ..." -> ตัดตัวซ้ำในวลีเดียวกัน
+    out = re.sub(rf"({re.escape(PRODUCT_PLACEHOLDER)}[^\n,]{{0,40}}?)\s*(?:,|และ|หรือ)\s*{re.escape(PRODUCT_PLACEHOLDER)}",
+                 r"\1", out)
     # "ตำรับสมุนไพรที่ชื่อว่า <ข้อความกลาง>" -> "<ข้อความกลาง>"
     out = re.sub(rf"(?:ตำรับ|ผลิตภัณฑ์)?(?:สมุนไพร)?\s*(?:ที่)?(?:ชื่อว่า|มีชื่อว่า|ชื่อ)\s*{re.escape(PRODUCT_PLACEHOLDER)}",
                  PRODUCT_PLACEHOLDER, out)
@@ -131,3 +149,51 @@ def drop_product_mentions(text: str) -> str:
                 continue
         lines.append(line)
     return "\n".join(lines).strip()
+
+
+# อาการเตือนที่ AI จับคู่ผิดสาเหตุ: (อาการ, สาเหตุที่ผิด, ประโยคมาตรฐานแทนทั้งบรรทัด)
+_REDFLAG_MIXUPS = [
+    (
+        re.compile(r"อุจจาระ(?:มี)?สี?ดำ|ถ่าย(?:อุจจาระ)?(?:เป็น)?สี?ดำ|melena", re.IGNORECASE),
+        re.compile(r"น้ำตาล(?:ใน)?(?:เลือด)?ต่ำ|hypoglyc", re.IGNORECASE),
+        "ถ่ายอุจจาระสีดำเหนียวคล้ายยางมะตอย อาเจียนเป็นเลือด หรือหน้ามืด ซีด อ่อนเพลียมากผิดปกติ "
+        "อาจเป็นสัญญาณของเลือดออกในทางเดินอาหาร ควรมาพบแพทย์ทันที",
+    ),
+]
+
+
+def fix_redflag_mixups(text: str) -> str:
+    """แทนบรรทัดที่ผูกอาการเตือนกับสาเหตุผิด (เช่น อุจจาระดำ = น้ำตาลต่ำ) ด้วยประโยคมาตรฐาน คงเครื่องหมายหัวข้อเดิม"""
+    if not text:
+        return text or ""
+    lines = []
+    for line in text.split("\n"):
+        for symptom, wrong_cause, standard in _REDFLAG_MIXUPS:
+            if symptom.search(line) and wrong_cause.search(line):
+                bullet = re.match(r"^\s*(?:[-•*]|\d+[.)])\s*", line)
+                line = (bullet.group(0) if bullet else "") + standard
+                break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+_TH_MONTH = (r"(?:มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|"
+             r"ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.)")
+_DATE_RX = re.compile(rf"(\d{{1,2}})\s*{_TH_MONTH}|\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?")
+FOLLOWUP_PLACEHOLDER = "นัดติดตามครั้งถัดไปตามวันที่แพทย์กำหนด"
+
+
+def drop_unsupported_followup_dates(text: str, plan_text: str) -> str:
+    """บรรทัดที่พูดถึงนัดพร้อมวันที่ซึ่งไม่มีใน SOAP Plan (AI เดาวันนัด) แทนด้วยข้อความกลาง"""
+    if not text:
+        return text or ""
+    plan = plan_text or ""
+    lines = []
+    for line in text.split("\n"):
+        if "นัด" in line:
+            dates = [m.group(0) for m in _DATE_RX.finditer(line)]
+            if any(re.sub(r"\s+", "", d) not in re.sub(r"\s+", "", plan) for d in dates):
+                bullet = re.match(r"^\s*(?:[-•*]|\d+[.)])\s*", line)
+                line = (bullet.group(0) if bullet else "") + FOLLOWUP_PLACEHOLDER
+        lines.append(line)
+    return "\n".join(lines)

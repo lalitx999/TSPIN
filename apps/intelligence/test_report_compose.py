@@ -27,6 +27,38 @@ class ProductFilterTests(SimpleTestCase):
             self.assertNotIn(name, out)
         self.assertIn("ข้าวกล้อง", out)
 
+    def test_hyphen_and_space_variants_of_product_codes(self):
+        out = report_safety.strip_products(
+            "คุณควรใช้ผลิตภัณฑ์ของคลินิกตามที่แพทย์พิจารณาอย่างต่อเนื่อง, Hepa-1 และน้ำมันขมิ้นทาผิวครับ\nทาน IM-6 กับ Hepa 2")
+        for name in ("Hepa", "IM-6"):
+            self.assertNotIn(name, out)
+        self.assertEqual(out.count(report_safety.PRODUCT_PLACEHOLDER), 2)
+        self.assertIn("น้ำมันขมิ้น", out)
+        self.assertIn("IL-6", report_safety.strip_products("ค่า IL-6 สูง"))
+        dup = report_safety.strip_products("ให้คุณทานผลิตภัณฑ์ตามที่แพทย์พิจารณา KS, Hepa-1 รวมถึงน้ำมันขมิ้น")
+        self.assertEqual(dup.count("แพทย์พิจารณา"), 1)
+
+    def test_followup_date_must_come_from_plan(self):
+        text = "- นัดติดตามครั้งถัดไปคือวันที่ 10 มิถุนายน ครับ\n- นัดตรวจ TFT วันที่ 5 ม.ค. ตามแพทย์\n- วัดความดันทุกวัน"
+        out = report_safety.drop_unsupported_followup_dates(text, "TFT ซ้ำ 5 ม.ค.; ติดตาม 4 สัปดาห์").split("\n")
+        self.assertEqual(out[0], "- " + report_safety.FOLLOWUP_PLACEHOLDER)
+        self.assertIn("5 ม.ค.", out[1])
+        self.assertEqual(out[2], "- วัดความดันทุกวัน")
+
+    def test_product_never_framed_as_replacing_drugs(self):
+        out = report_safety.strip_products("การดูแลเน้นการใช้ตำรับของคลินิกแทนการใช้ยาเดิมทั้งหมด ภายใต้การติดตาม CGM")
+        self.assertNotIn("แทน", out)
+        self.assertIn("ภายใต้การติดตาม CGM", out)
+
+    def test_black_stool_not_linked_to_hypoglycemia(self):
+        text = ("- หากคุณมีอุจจาระสีดำเหนียว หรือรู้สึกหน้ามืด ใจสั่น ซึ่งอาจเป็นสัญญาณของภาวะน้ำตาลในเลือดต่ำ (Hypoglycemia) ครับ\n"
+                "- หากเหงื่อแตก สับสน อาจเป็นสัญญาณน้ำตาลต่ำ")
+        out = report_safety.fix_redflag_mixups(text).split("\n")
+        self.assertTrue(out[0].startswith("- "))
+        self.assertIn("เลือดออกในทางเดินอาหาร", out[0])
+        self.assertNotIn("น้ำตาล", out[0])
+        self.assertEqual(out[1], "- หากเหงื่อแตก สับสน อาจเป็นสัญญาณน้ำตาลต่ำ")
+
     def test_named_product_replaced_with_neutral_text(self):
         out = report_safety.strip_products("รับประทาน KERRA วันละ 2 ครั้ง ซึ่งช่วยลดการอักเสบ")
         self.assertIn(report_safety.PRODUCT_PLACEHOLDER, out)

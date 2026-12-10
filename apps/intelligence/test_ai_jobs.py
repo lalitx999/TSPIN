@@ -452,6 +452,11 @@ class AxesQueueTests(TestCase):
         self.assertContains(page, 'เครื่อง AI ในคลินิกร่างคะแนน 39 แกน')
         self.assertContains(page, 'value="82"')
 
+    def test_unscored_axes_stay_empty_not_50(self):
+        from intelligence.ai_jobs import clean_axes_result
+        cleaned = clean_axes_result({'suggested_scores': {'1': 85, '5': 75}})
+        self.assertEqual(cleaned['suggested_scores'], {'1': 85, '5': 75})
+
     def test_job_of_other_patient_is_not_loaded(self):
         self._open_with_ai()
         job = AIJob.objects.get()
@@ -562,9 +567,10 @@ class ReportQueueTests(TestCase):
         page = self.client.get(reverse('clinical:report_preview', args=[analysis.pk]))
         self.assertContains(page, 'รอคิวเครื่อง AI ในคลินิก')
 
-    def test_approved_report_is_not_queued(self):
+    def test_new_report_is_always_draft_even_if_form_says_approved(self):
         _, analysis = self._create_report(status='approved')
-        self.assertFalse(AIJob.objects.exists())
+        self.assertEqual(analysis.status, 'draft')
+        self.assertTrue(AIJob.objects.exists())  # แพทย์ต้องรอ AI เขียนเสร็จแล้วอ่านก่อนอนุมัติ
 
     def test_worker_result_replaces_editions_and_sanitizes_patient_edition(self):
         _, analysis = self._create_report()

@@ -332,7 +332,7 @@ class PrecisionReportTests(TestCase):
         self.patient.save()
         analysis = AnalysisRecord.objects.create(
             patient=self.patient, biological_record=self.bio_record, physician=self.doctor,
-            status='approved', snapshot_scores=self.bio_record.to_scores_dict(),
+            status='released', snapshot_scores=self.bio_record.to_scores_dict(),
         )
         self.client.force_login(self.patient_user)
         with patch('clinical.views_report.ReportGeneratorService.generate_patient_pdf', return_value=b'%PDF-patient') as patient_pdf, \
@@ -490,3 +490,64 @@ class ClinicalRegression500Tests(TestCase):
         self.assertContains(resp, 'Axis 2')
 
 
+
+
+class ReportApprovalGateTests(TestCase):
+    """รายงานถึงคนไข้ได้เมื่อแพทย์อนุมัติและกดส่งมอบเท่านั้น"""
+
+    def setUp(self):
+        from accounts.models import User
+        from patients.models import Patient
+        self.doctor = User.objects.create_user(username='dr_gate', password='DoctorPass2026!x', role=User.Role.DOCTOR)
+        self.nurse = User.objects.create_user(username='rn_gate', password='NursePass2026!x', role=User.Role.NURSE)
+        self.patient = Patient.objects.create(hn='HN-GATE-1', first_name='ทดสอบ', last_name='ประตู')
+        self.analysis = AnalysisRecord.objects.create(patient=self.patient, physician=self.doctor,
+                                                      status='draft', snapshot_scores={})
+        self.url = reverse('clinical:report_signoff', args=[self.analysis.pk])
+
+    def test_nurse_cannot_approve_or_release(self):
+        self.client.force_login(self.nurse)
+        for action in ('approve', 'release'):
+            resp = self.client.post(self.url, {'action': action})
+            self.assertEqual(resp.status_code, 403)
+        self.analysis.refresh_from_db()
+        self.assertEqual(self.analysis.status, 'draft')
+
+    def test_release_requires_approval_first(self):
+        self.client.force_login(self.doctor)
+        self.client.post(self.url, {'action': 'release'})
+        self.analysis.refresh_from_db()
+        self.assertEqual(self.analysis.status, 'draft')
+        self.client.post(self.url, {'action': 'approve'})
+        self.client.post(self.url, {'action': 'release'})
+        self.analysis.refresh_from_db()
+        self.assertEqual(self.analysis.status, 'released')
+
+    def test_cannot_approve_while_ai_job_pending(self):
+        from intelligence.models import AIJob
+        AIJob.objects.create(kind=AIJob.Kind.REPORT_COMPOSE, analysis=self.analysis,
+                             requested_by=self.doctor, payload={})
+        self.client.force_login(self.doctor)
+        self.client.post(self.url, {'action': 'approve'})
+        self.analysis.refresh_from_db()
+        self.assertEqual(self.analysis.status, 'draft')
+
+    def test_patient_cannot_download_approved_but_unreleased(self):
+        patient_user = User.objects.create_user(username='pt_gate', password='PatientPass2026!x', role=User.Role.PATIENT)
+        self.patient.user = patient_user
+        self.patient.save()
+        self.analysis.status = 'approved'
+        self.analysis.save()
+        self.client.force_login(patient_user)
+        resp = self.client.get(reverse('clinical:report_pdf', args=[self.analysis.pk]))
+        self.assertEqual(resp.status_code, 403)
+
+    def test_patient_edition_never_shows_doctor_notes(self):
+        from clinical.services.report_generator import ReportGeneratorService
+        self.analysis.doctor_summary = 'pt non-compliant, r/o malignancy, f/u US 3 mo'
+        self.analysis.save()
+        html = ReportGeneratorService.render_html_for_edition(self.analysis, 'patient')
+        self.assertNotIn('non-compliant', html)
+        self.assertNotIn('malignancy', html)
+        physician = ReportGeneratorService.render_html_for_edition(self.analysis, 'physician')
+        self.assertIn('non-compliant', physician)

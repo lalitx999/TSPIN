@@ -228,8 +228,7 @@ def clean_axes_result(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             scores[str(axis)] = max(0, min(100, score))
     if not scores:
         return None
-    for axis in range(1, 40):
-        scores.setdefault(str(axis), 50)
+    # แกนที่ไม่ได้คะแนน = ยังไม่ประเมิน ห้ามเติม 50 (รายงานจะแสดงเป็นค่าที่วัดจริง)
     rationales = {}
     if isinstance(data.get('rationales'), dict):
         for key, text in data['rationales'].items():

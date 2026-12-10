@@ -253,8 +253,8 @@
                     </div>
                     {% if patient %}
                     <div class="d-flex align-items-center gap-2">
-                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetAllScores(50)">
-                            <i class="fas fa-undo me-1"></i> ตั้งเป็น 50 ทุกแกน
+                        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetAllScores('')">
+                            <i class="fas fa-undo me-1"></i> ล้างทุกแกน (ยังไม่ประเมิน)
                         </button>
                         <button type="submit" class="btn btn-sm btn-primary">
                             <i class="fas fa-save me-1"></i> บันทึกผลการประเมิน
@@ -341,7 +341,7 @@
                                                 {{ axis.form_field }}
                                             </div>
                                         {% else %}
-                                            <input type="number" name="axis_{{ axis.axis_id }}" value="{{ axis.score|default:50 }}" min="0" max="100" class="form-control form-control-sm text-center fw-bold axis-score-input" style="width: 85px;">
+                                            <input type="number" name="axis_{{ axis.axis_id }}" value="{{ axis.score|default_if_none:'' }}" placeholder="ยังไม่ประเมิน" min="0" max="100" class="form-control form-control-sm text-center fw-bold axis-score-input" style="width: 85px;">
                                         {% endif %}
                                         <span class="small text-muted">/ 100</span>
                                     </div>

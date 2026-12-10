@@ -96,7 +96,7 @@ def axes_explorer_view(request):
                     scores_dict = latest_record.to_scores_dict()
                 else:
                     form = BiologicalRecordForm()
-                    scores_dict = {i: 50 for i in range(1, 40)}
+                    scores_dict = {i: None for i in range(1, 40)}  # ยังไม่ประเมิน
 
     raw_domains = TspiClinicalEngine.get_domains_with_axes()
     domains = []
@@ -106,8 +106,8 @@ def axes_explorer_view(request):
         for ax in d.get('axes', []):
             ax_copy = dict(ax)
             ax_id = ax_copy.get('axis_id')
-            score = scores_dict.get(ax_id) if scores_dict else 50
-            ax_copy['score'] = score if score is not None else 50
+            # None = ยังไม่ประเมิน (ช่องว่าง) ห้ามแสดงเป็น 50
+            ax_copy['score'] = scores_dict.get(ax_id) if scores_dict else None
             if form and f'axis_{ax_id}' in form.fields:
                 ax_copy['form_field'] = form[f'axis_{ax_id}']
             if ai_suggestions and ai_suggestions.get('rationales'):

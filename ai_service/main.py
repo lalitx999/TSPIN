@@ -842,10 +842,7 @@ async def suggest_axes_endpoint(
         except (ValueError, TypeError):
             continue
 
-    # เติมแกนที่ขาดด้วยค่า default 50
-    for i in range(1, 40):
-        if str(i) not in scores:
-            scores[str(i)] = 50
+    # แกนที่ AI ไม่ได้ให้คะแนน = ยังไม่ประเมิน ห้ามเติมค่า (เดิมเติม 50 แล้วรายงานแสดงเป็นค่าที่วัดจริง)
 
     return {
         "success": True,
@@ -1650,7 +1647,10 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
     meta: Dict[str, Any] = {"provider": "ollama", "model": config.OLLAMA_MODEL, "usage": {}}
     failures: Dict[str, str] = {}
     for key in ("physician", "patient", "multiomics"):
-        # ลองใหม่ 1 ครั้งถ้าล้ม (เช่น Ollama ตัดเพราะโมเดลพิมพ์วนซ้ำ "token repeat limit") ด้วย temperature สูงขึ้นเล็กน้อย
+        # ลองใหม่ 1 ครั้งถ้าล้ม (เช่น Ollama ตัดเพราะโมเดลพิมพ์วนซ้ำ "token repeat limit") หรือได้บทไม่ครบ
+        # (เคยได้ฉบับแพทย์บทเดียว ไม่มีบทความปลอดภัย) ถ้ายังไม่ครบ = ล้ม ให้ Django ใช้ฉบับไม่ใช้ AI แทน
+        expected = REPORT_EDITION_CHAPTERS["multiomics_full" if key == "multiomics" and req.has_omics else key]
+        short_by = None
         for temperature in (0.1, 0.3):
             res = await gateway.call_ollama_chat(
                 messages=[{"role": "system", "content": _report_edition_prompt(key, req.has_omics)},
@@ -1662,14 +1662,18 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
             meta.update({"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL)})
             meta["usage"][key] = res.get("usage", {})
             chapters = _parse_report_chapters(res.get("content", "") if res.get("success") else "")
-            if chapters:
+            if chapters and len(chapters) >= expected:
                 break
+            short_by = f"incomplete_{len(chapters)}_of_{expected}" if chapters else None
+            chapters = []
         if not chapters:
-            failures[key] = res.get("error") or "invalid_json"
+            failures[key] = short_by or res.get("error") or "invalid_json"
             continue
         if key == "patient":
-            chapters = [{"title": report_safety.strip_products(c["title"]),
-                         "content": report_safety.strip_products(c["content"])} for c in chapters]
+            chapters = [{"title": report_safety.strip_axis_names(report_safety.strip_products(c["title"])),
+                         "content": report_safety.drop_product_causal_claims(
+                             report_safety.strip_axis_names(report_safety.strip_products(c["content"])))}
+                        for c in chapters]
             if not report_safety.plan_mentions_products(_soap_plan_line(req.patient_summary)):
                 # แผนไม่มีผลิตภัณฑ์ แต่ AI ชอบเติม "ผลิตภัณฑ์ของคลินิก..." เอง: ลบทิ้ง
                 chapters = [{"title": c["title"], "content": report_safety.drop_product_mentions(c["content"])}
@@ -1682,7 +1686,24 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
         # อาการเตือนที่ผูกสาเหตุผิด (เช่น อุจจาระดำ = น้ำตาลต่ำ) แทนด้วยประโยคมาตรฐานทุกฉบับ
         chapters = [{"title": c["title"], "content": report_safety.fix_redflag_mixups(c["content"])}
                     for c in chapters]
-        editions[key] = chapters
+        # ตัวเลขทุกตัวต้องมาจากข้อมูลคนไข้: ฉบับคนไข้ลบบรรทัดที่มีตัวเลขแต่งเอง ฉบับแพทย์/Omics ติดป้ายให้แพทย์ตรวจ
+        source_text = req.patient_summary + "\n" + (req.doctor_notes or "")
+        grounded = []
+        for c in chapters:
+            content, n = report_safety.ground_numbers(c["content"], source_text, drop=(key == "patient"))
+            grounded.append({"title": c["title"], "content": content})
+            if n:
+                meta.setdefault("ungrounded_lines", {}).setdefault(key, 0)
+                meta["ungrounded_lines"][key] += n
+        # ตรวจทานซ้ำ: ให้ AI เทียบทุกประโยคกับข้อมูลจริง หาประโยคที่ขัดแย้ง ช่วงเวลาผิด หรือสร้างเหตุผลเอง
+        # ปิดไว้เป็นค่าเริ่มต้น: ทดสอบ 10 ธ.ค. 2569 กับ medgemma e4b แล้วจับข้อผิดไม่ได้เลย แต่เพิ่มเวลา ~3–4 นาที
+        # เปิดด้วย REPORT_FACT_CHECK=1 เมื่อใช้โมเดลใหญ่ (เช่น 26b) แล้วทดสอบว่าจับได้จริง
+        if key in ("physician", "patient") and REPORT_FACT_CHECK:
+            issues = await _fact_check_edition(grounded, user_prompt)
+            grounded, n_fixed = report_safety.apply_fact_check(grounded, issues, drop=(key == "patient"))
+            if n_fixed:
+                meta.setdefault("fact_check_fixed", {})[key] = n_fixed
+        editions[key] = grounded
 
     # ฉบับแพทย์และคนไข้ต้องมี ฉบับ Omics ถ้าไม่มี Django ใช้ฉบับไม่ใช้ AI แทน
     if editions.get("physician") and editions.get("patient"):
@@ -1693,6 +1714,43 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
 
 
 REPORT_EDITION_MAX_TOKENS = 4500
+# จำนวนบทที่คำสั่งแต่ละฉบับกำหนด (ต้องได้ครบ)
+REPORT_EDITION_CHAPTERS = {"physician": 5, "patient": 7, "multiomics": 3, "multiomics_full": 5}
+REPORT_FACT_CHECK = os.getenv("REPORT_FACT_CHECK", "0").strip().lower() in ("1", "true", "yes")
+
+FACT_CHECK_PROMPT = (
+    "คุณคือแพทย์ผู้ตรวจทานความถูกต้องของรายงาน หน้าที่เดียวคือหาประโยคในรายงานที่ผิดเมื่อเทียบกับข้อมูลเวชระเบียน\n"
+    "นับว่าผิดเมื่อ: (1) ขัดกับข้อมูล (2) ระบุช่วงเวลา/ลำดับเหตุการณ์ผิด เช่น บอกว่าค่าแล็บตรวจหลังหยุดยา ทั้งที่ตรวจก่อน "
+    "(3) อ้างสาเหตุหรือความสัมพันธ์ที่ข้อมูลและแพทย์ไม่ได้ระบุ (4) บอกว่าหายแล้ว/ปกติแล้วโดยไม่มีผลตรวจรองรับ "
+    "(5) ตีความผลแล็บผิดความหมาย เช่น เรียก bilirubin ว่าโปรตีน\n"
+    "ห้ามนับประโยคที่ถูกต้องแต่เขียนต่างถ้อยคำ ห้ามนับคำแนะนำทั่วไปที่ไม่ขัดข้อมูล ถ้าไม่พบให้ตอบรายการว่าง\n"
+    "คัดลอกประโยคที่ผิดมาตรงตามต้นฉบับทุกตัวอักษร\n"
+    "ตอบ JSON เท่านั้น: {\"issues\": [{\"sentence\": \"...\", \"reason\": \"...\"}]}"
+)
+
+
+async def _fact_check_edition(chapters: List[Dict[str, str]], user_prompt: str) -> List[Dict[str, str]]:
+    """ตรวจทานฉบับที่เขียนแล้วกับข้อมูลจริง คืนรายการประโยคที่ผิด (ตรวจไม่สำเร็จ = ไม่แก้อะไร ไม่ทำให้รายงานล้ม)"""
+    report_text = "\n\n".join(f"## {c['title']}\n{c['content']}" for c in chapters)
+    res = await gateway.call_ollama_chat(
+        messages=[{"role": "system", "content": FACT_CHECK_PROMPT},
+                  {"role": "user", "content": f"{user_prompt}\n\n=== รายงานที่ต้องตรวจ ===\n{report_text[:9000]}"}],
+        temperature=0.0,
+        max_tokens=1500,
+        json_mode=True,
+    )
+    if not res.get("success"):
+        return []
+    raw = (res.get("content") or "").strip()
+    try:
+        start, end = raw.find("{"), raw.rfind("}")
+        data = json.loads(raw[start:end + 1]) if start != -1 and end > start else {}
+    except (ValueError, TypeError):
+        return []
+    issues = data.get("issues") if isinstance(data, dict) else None
+    if not isinstance(issues, list):
+        return []
+    return [i for i in issues if isinstance(i, dict) and isinstance(i.get("sentence"), str)]
 
 REPORT_COMMON_RULES = (
     "กฎเด็ดขาดทุกฉบับ:\n"

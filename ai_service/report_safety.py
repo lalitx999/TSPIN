@@ -154,7 +154,8 @@ def drop_product_mentions(text: str) -> str:
 # อาการเตือนที่ AI จับคู่ผิดสาเหตุ: (อาการ, สาเหตุที่ผิด, ประโยคมาตรฐานแทนทั้งบรรทัด)
 _REDFLAG_MIXUPS = [
     (
-        re.compile(r"อุจจาระ(?:มี)?(?:สี)?ดำ|ถ่าย(?:อุจจาระ)?(?:เป็น)?(?:สี)?ดำ|melena", re.IGNORECASE),
+        # "อุจจาระดำ" "อุจจาระเป็นสีดำ" "ถ่ายออกมาเป็นสีดำ" "ถ่ายดำ" melena/tarry stool
+        re.compile(r"(?:อุจจาระ|ถ่าย)[^\n]{0,15}?ดำ|melena|tarry", re.IGNORECASE),
         re.compile(r"น้ำตาล[^\n]{0,20}?(?:ต่ำ|ลดลง|ตก)|hypoglyc", re.IGNORECASE),
         ["ถ่ายอุจจาระสีดำเหนียวคล้ายยางมะตอย หรืออาเจียนเป็นเลือด อาจเป็นสัญญาณของเลือดออกในทางเดินอาหาร ควรมาพบแพทย์ทันที",
          "ใจสั่น เหงื่อแตก หน้ามืด หรือสับสน อาจเป็นสัญญาณของน้ำตาลในเลือดต่ำ ให้ตรวจน้ำตาลปลายนิ้วและมาพบแพทย์"],
@@ -184,6 +185,8 @@ _TH_MONTH = (r"(?:มกราคม|กุมภาพันธ์|มีนา
              r"ม\.ค\.|ก\.พ\.|มี\.ค\.|เม\.ย\.|พ\.ค\.|มิ\.ย\.|ก\.ค\.|ส\.ค\.|ก\.ย\.|ต\.ค\.|พ\.ย\.|ธ\.ค\.)")
 _DATE_RX = re.compile(rf"(\d{{1,2}})\s*{_TH_MONTH}|\d{{1,2}}/\d{{1,2}}(?:/\d{{2,4}})?")
 FOLLOWUP_PLACEHOLDER = "นัดติดตามครั้งถัดไปตามวันที่แพทย์กำหนด"
+# บรรทัดที่พูดถึงการนัด/ติดตามครั้งหน้า (AI ใช้หลายถ้อยคำ: "นัด", "ติดตามผลครั้งถัดไป", "พบแพทย์ครั้งหน้า")
+_FOLLOWUP_RX = re.compile(r"นัด|ครั้ง(?:ถัด|หน้า)|follow[\s-]?up", re.IGNORECASE)
 
 
 def drop_unsupported_followup_dates(text: str, plan_text: str) -> str:
@@ -193,10 +196,144 @@ def drop_unsupported_followup_dates(text: str, plan_text: str) -> str:
     plan = plan_text or ""
     lines = []
     for line in text.split("\n"):
-        if "นัด" in line:
+        if _FOLLOWUP_RX.search(line):
             dates = [m.group(0) for m in _DATE_RX.finditer(line)]
             if any(re.sub(r"\s+", "", d) not in re.sub(r"\s+", "", plan) for d in dates):
                 bullet = re.match(r"^\s*(?:[-•*]|\d+[.)])\s*", line)
                 line = (bullet.group(0) if bullet else "") + FOLLOWUP_PLACEHOLDER
+        lines.append(line)
+    return "\n".join(lines)
+
+
+# ตัวเลขที่ AI เขียนได้โดยไม่ต้องมีในข้อมูลคนไข้: เกณฑ์มาตรฐานที่อยู่ในคำสั่ง (CGM, ความดัน, BMI เอเชีย, remission)
+_ALLOWED_NUMBERS = {
+    "70", "180", "140", "135", "85", "130", "80", "100", "60", "39", "12", "14", "24", "48", "72",
+    "18.5", "22.9", "23", "24.9", "25", "6.5", "5.7", "126", "200", "250",
+}
+_NUM_RX = re.compile(r"(?<![A-Za-z_\d.])\d+(?:\.\d+)?")
+UNGROUNDED_MARK = " [ตัวเลขนี้ไม่พบในข้อมูลคนไข้ — แพทย์ตรวจสอบ]"
+
+
+def _numbers(text: str) -> set:
+    out = set()
+    for m in _NUM_RX.finditer(text or ""):
+        n = m.group(0)
+        out.add(n)
+        if "." in n:
+            out.add(n.rstrip("0").rstrip("."))
+    return out
+
+
+def ungrounded_numbers(line: str, source_numbers: set) -> List[str]:
+    """ตัวเลขในบรรทัดที่ไม่มีในข้อมูลคนไข้และไม่ใช่เกณฑ์มาตรฐาน (ข้ามจำนวนเต็ม ≤10 ที่ใช้นับ และรหัส AXIS_x / IL-x)"""
+    bad = []
+    for m in _NUM_RX.finditer(line or ""):
+        n = m.group(0)
+        before = line[max(0, m.start() - 5):m.start()]
+        if before.upper().endswith("AXIS_") or re.search(r"[A-Za-z]-$", before):  # AXIS_12, IL-17, CD-4
+            continue
+        if "." not in n and int(n) <= 10:  # เลขนับ เช่น 2 ครั้ง 7 วัน; ทศนิยม (HbA1c 7.9, K 3.2) ตรวจทุกตัว
+            continue
+        if n in source_numbers or n.rstrip("0").rstrip(".") in source_numbers or n in _ALLOWED_NUMBERS:
+            continue
+        bad.append(n)
+    return bad
+
+
+def ground_numbers(text: str, source_text: str, drop: bool) -> (str, int):
+    """ตรวจตัวเลขทุกบรรทัดกับข้อมูลคนไข้: drop=True (ฉบับคนไข้) ลบบรรทัดที่มีตัวเลขแต่งเอง,
+    drop=False (ฉบับแพทย์) คงไว้แต่ติดป้ายให้แพทย์ตรวจ คืน (ข้อความ, จำนวนบรรทัดที่พบ)"""
+    if not text:
+        return text or "", 0
+    src = _numbers(source_text)
+    lines, flagged = [], 0
+    for line in text.split("\n"):
+        if ungrounded_numbers(line, src):
+            flagged += 1
+            if drop:
+                continue
+            line = line.rstrip() + UNGROUNDED_MARK
+        lines.append(line)
+    return "\n".join(lines), flagged
+
+
+FACT_CHECK_MARK = " [ผู้ตรวจทาน AI พบว่าอาจไม่ตรงข้อมูล: {reason} — แพทย์ตรวจสอบ]"
+FACT_CHECK_MAX_FIXES = 8  # กันผู้ตรวจทานลบเนื้อหามากผิดปกติ
+
+
+def apply_fact_check(chapters: List[dict], issues: List[dict], drop: bool):
+    """แก้ประโยคที่ผู้ตรวจทานชี้ว่าผิด: drop=True (ฉบับคนไข้) ลบประโยคนั้น, drop=False (ฉบับแพทย์) ติดป้ายเหตุผล
+    ใช้เฉพาะประโยคที่พบตรงตัวในเนื้อหา (ยาว ≥ 15 ตัวอักษร) คืน (บทที่แก้แล้ว, จำนวนที่แก้)"""
+    fixed = 0
+    out = [dict(c) for c in chapters]
+    for issue in issues[:FACT_CHECK_MAX_FIXES]:
+        sentence = (issue.get("sentence") or "").strip().strip("-• ").strip()
+        if len(sentence) < 15:
+            continue
+        reason = re.sub(r"\s+", " ", str(issue.get("reason") or "ไม่ระบุ")).strip()[:120]
+        for c in out:
+            if sentence not in c["content"]:
+                continue
+            if drop:
+                lines = []
+                for line in c["content"].split("\n"):
+                    if sentence in line:
+                        line = line.replace(sentence, "").strip()
+                        if not line.strip("-• ").strip():
+                            continue
+                    lines.append(line)
+                c["content"] = "\n".join(lines)
+            else:
+                c["content"] = c["content"].replace(sentence, sentence + FACT_CHECK_MARK.format(reason=reason), 1)
+            fixed += 1
+            break
+    return out, fixed
+
+
+@lru_cache(maxsize=1)
+def _axis_name_regex():
+    """ชื่อแกนภาษาอังกฤษทั้ง 39 แกน (ฉบับคนไข้ห้ามมี) ยาวก่อนสั้น"""
+    from .axis_registry import canonical_name
+    names = sorted({canonical_name(i) for i in range(1, 40)}, key=len, reverse=True)
+    # AI เขียนขีดได้หลายแบบ ("Thyroid-Adrenal-Growth" แทน "Thyroid–Adrenal–Growth") และเว้นวรรคต่างกัน
+    parts = []
+    for n in names:
+        esc = re.escape(n)
+        esc = re.sub(r"(?:\\\s|\\-|–|—)+", r"[\\s\\-–—]+", esc)
+        parts.append(esc)
+    return re.compile("|".join(parts), re.IGNORECASE)
+
+
+def strip_axis_names(text: str) -> str:
+    """ลบชื่อแกนภาษาอังกฤษออกจากฉบับคนไข้ ทั้งแบบในวงเล็บ "(Muscle Protein Turnover)" และแบบลอย ๆ"""
+    if not text:
+        return text or ""
+    rx = _axis_name_regex()
+    out = re.sub(r"\s*\(\s*(?:" + rx.pattern + r")\s*\)", "", text, flags=re.IGNORECASE)
+    out = rx.sub("", out)
+    out = re.sub(r"\(\s*\)", "", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    return out
+
+
+_PRODUCT_WORD = re.compile("ผลิตภัณฑ์|ตำรับ|สมุนไพร")
+_CAUSAL_WORD = re.compile("เกิดจาก|เป็นผลจาก|ผลจาก|ส่งผลให้|ทำให้|ช่วยให้|ช่วยลด|ช่วยฟื้นฟู|ช่วยรักษา|ช่วยปรับ")
+
+
+def drop_product_causal_claims(text: str) -> str:
+    """ฉบับคนไข้: ตัดวลีที่โยงผลิตภัณฑ์/ตำรับกับผลการรักษา เช่น "การฟื้นตัวนี้เกิดจาก...การใช้ผลิตภัณฑ์ของคลินิก"
+    ตัดตั้งแต่ช่วงข้อความแรกที่มีคำโยงเหตุหรือคำผลิตภัณฑ์ไปจนจบบรรทัด (ช่วงข้อความคั่นด้วยช่องว่างแบบภาษาไทย)"""
+    if not text:
+        return text or ""
+    lines = []
+    for line in text.split("\n"):
+        if _PRODUCT_WORD.search(line) and _CAUSAL_WORD.search(line):
+            chunks = line.split(" ")
+            ci = next((i for i, c in enumerate(chunks) if _CAUSAL_WORD.search(c)), None)
+            pi = next((i for i, c in enumerate(chunks) if _PRODUCT_WORD.search(c)), None)
+            if ci is not None and pi is not None and abs(ci - pi) <= 6:
+                line = " ".join(chunks[:min(ci, pi)]).rstrip(" ,")
+                if not line.strip("-• "):
+                    continue
         lines.append(line)
     return "\n".join(lines)

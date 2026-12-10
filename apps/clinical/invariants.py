@@ -250,8 +250,9 @@ class ClinicalInvariantValidator:
             sanitized = re.sub(tag_pattern, replacement, sanitized, flags=re.IGNORECASE)
 
         # ชื่อผลิตภัณฑ์/ตำรับของคลินิกห้ามอยู่ในข้อความถึงคนไข้ และตัดคำอ้างผลที่ตามหลัง
-        from ai_service.report_safety import strip_products
-        sanitized = strip_products(sanitized)
+        from ai_service.report_safety import drop_product_causal_claims, strip_axis_names, strip_products
+        # ใช้ทั้งตอนรับผลจาก AI และตอนแพทย์แก้ข้อความเอง: ไม่มีชื่อผลิตภัณฑ์ ไม่อ้างผล ไม่มีชื่อแกนภาษาอังกฤษ
+        sanitized = drop_product_causal_claims(strip_axis_names(strip_products(sanitized)))
 
         # จัดการช่องว่างซ้ำซ้อน (คง line breaks ไว้)
         sanitized = re.sub(r"[ \t]{2,}", " ", sanitized).strip()

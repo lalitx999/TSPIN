@@ -1650,16 +1650,20 @@ async def compose_three_reports_endpoint(req: ComposeThreeReportsRequest):
     meta: Dict[str, Any] = {"provider": "ollama", "model": config.OLLAMA_MODEL, "usage": {}}
     failures: Dict[str, str] = {}
     for key in ("physician", "patient", "multiomics"):
-        res = await gateway.call_ollama_chat(
-            messages=[{"role": "system", "content": _report_edition_prompt(key, req.has_omics)},
-                      {"role": "user", "content": user_prompt}],
-            temperature=0.1,
-            max_tokens=REPORT_EDITION_MAX_TOKENS,
-            json_mode=True,
-        )
-        meta.update({"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL)})
-        meta["usage"][key] = res.get("usage", {})
-        chapters = _parse_report_chapters(res.get("content", "") if res.get("success") else "")
+        # ลองใหม่ 1 ครั้งถ้าล้ม (เช่น Ollama ตัดเพราะโมเดลพิมพ์วนซ้ำ "token repeat limit") ด้วย temperature สูงขึ้นเล็กน้อย
+        for temperature in (0.1, 0.3):
+            res = await gateway.call_ollama_chat(
+                messages=[{"role": "system", "content": _report_edition_prompt(key, req.has_omics)},
+                          {"role": "user", "content": user_prompt}],
+                temperature=temperature,
+                max_tokens=REPORT_EDITION_MAX_TOKENS,
+                json_mode=True,
+            )
+            meta.update({"provider": res.get("provider", "ollama"), "model": res.get("model", config.OLLAMA_MODEL)})
+            meta["usage"][key] = res.get("usage", {})
+            chapters = _parse_report_chapters(res.get("content", "") if res.get("success") else "")
+            if chapters:
+                break
         if not chapters:
             failures[key] = res.get("error") or "invalid_json"
             continue

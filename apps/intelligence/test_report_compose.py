@@ -57,7 +57,18 @@ class ProductFilterTests(SimpleTestCase):
         self.assertTrue(out[0].startswith("- "))
         self.assertIn("เลือดออกในทางเดินอาหาร", out[0])
         self.assertNotIn("น้ำตาล", out[0])
-        self.assertEqual(out[1], "- หากเหงื่อแตก สับสน อาจเป็นสัญญาณน้ำตาลต่ำ")
+        self.assertIn("น้ำตาลในเลือดต่ำ", out[1])
+        self.assertNotIn("อุจจาระ", out[1])
+        self.assertEqual(out[2], "- หากเหงื่อแตก สับสน อาจเป็นสัญญาณน้ำตาลต่ำ")
+        # ไม่มีคำว่า "สี" ก็ต้องจับได้ (บั๊กเดิม: regex จับแค่ "อุจจาระสีดำ")
+        plain = report_safety.fix_redflag_mixups(
+            "- หากมีอาการอุจจาระดำเหนียว, หน้ามืด, ใจสั่น ซึ่งอาจบ่งชี้ถึงภาวะน้ำตาลในเลือดต่ำ (hypoglycemia)")
+        self.assertIn("เลือดออกในทางเดินอาหาร", plain.split("\n")[0])
+        worded = report_safety.fix_redflag_mixups(
+            "- อุจจาระสีดำเหนียว ร่วมกับหน้ามืด ใจสั่น ซึ่งอาจบ่งชี้ถึงระดับน้ำตาลที่ลดลงอย่างรวดเร็ว")
+        self.assertIn("เลือดออกในทางเดินอาหาร", worded.split("\n")[0])
+        once = report_safety.fix_redflag_mixups("- ถ่ายดำเหนียว อาจเป็นเลือดออกในทางเดินอาหาร")
+        self.assertEqual(once, "- ถ่ายดำเหนียว อาจเป็นเลือดออกในทางเดินอาหาร")
 
     def test_named_product_replaced_with_neutral_text(self):
         out = report_safety.strip_products("รับประทาน KERRA วันละ 2 ครั้ง ซึ่งช่วยลดการอักเสบ")
@@ -131,6 +142,7 @@ class ComposeEndpointTests(SimpleTestCase):
             _reply([{"title": "a", "content": "b"}]),
             _reply([{"title": "c", "content": "d"}]),
             {"success": False, "error": "timeout", "content": ""},
+            {"success": False, "error": "timeout", "content": ""},
         ])
         self.assertTrue(data['success'])
         self.assertEqual(data['editions']['multiomics'], [])
@@ -140,9 +152,23 @@ class ComposeEndpointTests(SimpleTestCase):
         data, _ = self._post(SUMMARY_NO_PRODUCTS, [
             _reply([{"title": "a", "content": "b"}]),
             {"success": True, "content": "not json"},
+            {"success": True, "content": "still not json"},
             _reply([{"title": "c", "content": "d"}]),
         ])
         self.assertFalse(data['success'])
+
+    def test_failed_edition_is_retried_once(self):
+        data, mock = self._post(SUMMARY_NO_PRODUCTS, [
+            _reply([{"title": "a", "content": "b"}]),
+            {"success": False, "error": "token repeat limit reached", "content": ""},
+            _reply([{"title": "c", "content": "d"}]),
+            _reply([{"title": "e", "content": "f"}]),
+        ])
+        self.assertTrue(data['success'])
+        self.assertEqual(mock.await_count, 4)
+        self.assertEqual(data['editions']['patient'][0]['content'], "d")
+        temps = [c.kwargs['temperature'] for c in mock.await_args_list]
+        self.assertEqual(temps, [0.1, 0.1, 0.3, 0.1])
 
     def test_parser_accepts_bare_list_and_list_content(self):
         from ai_service.main import _parse_report_chapters

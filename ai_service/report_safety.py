@@ -154,10 +154,10 @@ def drop_product_mentions(text: str) -> str:
 # อาการเตือนที่ AI จับคู่ผิดสาเหตุ: (อาการ, สาเหตุที่ผิด, ประโยคมาตรฐานแทนทั้งบรรทัด)
 _REDFLAG_MIXUPS = [
     (
-        re.compile(r"อุจจาระ(?:มี)?สี?ดำ|ถ่าย(?:อุจจาระ)?(?:เป็น)?สี?ดำ|melena", re.IGNORECASE),
-        re.compile(r"น้ำตาล(?:ใน)?(?:เลือด)?ต่ำ|hypoglyc", re.IGNORECASE),
-        "ถ่ายอุจจาระสีดำเหนียวคล้ายยางมะตอย อาเจียนเป็นเลือด หรือหน้ามืด ซีด อ่อนเพลียมากผิดปกติ "
-        "อาจเป็นสัญญาณของเลือดออกในทางเดินอาหาร ควรมาพบแพทย์ทันที",
+        re.compile(r"อุจจาระ(?:มี)?(?:สี)?ดำ|ถ่าย(?:อุจจาระ)?(?:เป็น)?(?:สี)?ดำ|melena", re.IGNORECASE),
+        re.compile(r"น้ำตาล[^\n]{0,20}?(?:ต่ำ|ลดลง|ตก)|hypoglyc", re.IGNORECASE),
+        ["ถ่ายอุจจาระสีดำเหนียวคล้ายยางมะตอย หรืออาเจียนเป็นเลือด อาจเป็นสัญญาณของเลือดออกในทางเดินอาหาร ควรมาพบแพทย์ทันที",
+         "ใจสั่น เหงื่อแตก หน้ามืด หรือสับสน อาจเป็นสัญญาณของน้ำตาลในเลือดต่ำ ให้ตรวจน้ำตาลปลายนิ้วและมาพบแพทย์"],
     ),
 ]
 
@@ -170,10 +170,13 @@ def fix_redflag_mixups(text: str) -> str:
     for line in text.split("\n"):
         for symptom, wrong_cause, standard in _REDFLAG_MIXUPS:
             if symptom.search(line) and wrong_cause.search(line):
+                # แยกเป็นสองข้อ: อาการแต่ละกลุ่มพร้อมความหมายที่ถูกต้อง
                 bullet = re.match(r"^\s*(?:[-•*]|\d+[.)])\s*", line)
-                line = (bullet.group(0) if bullet else "") + standard
+                prefix = bullet.group(0) if bullet else "- "
+                lines.extend(prefix + s for s in standard)
                 break
-        lines.append(line)
+        else:
+            lines.append(line)
     return "\n".join(lines)
 
 

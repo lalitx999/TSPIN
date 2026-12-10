@@ -439,7 +439,7 @@ def _send_latest_report_reply(request: HttpRequest, patient: Patient, line_user_
 
     report = AnalysisRecord.objects.filter(
         patient=patient,
-        status__in=['approved', 'released']
+        status__in=AnalysisRecord.PATIENT_VISIBLE_STATUSES
     ).order_by('-analysis_date').first()
 
     if report:

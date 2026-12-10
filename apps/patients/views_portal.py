@@ -140,7 +140,7 @@ def portal_dashboard_view(request: HttpRequest) -> HttpResponse:
     # รายงานการแพทย์แม่นยำ (แสดงเฉพาะฉบับที่อนุมัติแล้วเท่านั้น! Pillar 15)
     approved_reports = AnalysisRecord.objects.filter(
         patient=patient,
-        status__in=['approved', 'released']
+        status__in=AnalysisRecord.PATIENT_VISIBLE_STATUSES
     ).order_by('-analysis_date')
 
     # ดึงค่าคะแนนแกนชีวภาพเพื่อแสดงเรดาร์ 12 โดเมน
@@ -187,7 +187,7 @@ def portal_report_detail_view(request: HttpRequest, pk: int) -> HttpResponse:
         return HttpResponseForbidden("ไม่อนุญาตให้เข้าถึงรายงานของผู้ป่วยท่านอื่น")
 
     # 2. Status Check: แสดงเฉพาะรายงานที่แพทย์อนุมัติแล้วเท่านั้น
-    if analysis.status not in ['approved', 'released']:
+    if analysis.status not in AnalysisRecord.PATIENT_VISIBLE_STATUSES:
         raise Http404("รายงานนี้ยังอยู่ระหว่างการตรวจทานโดยแพทย์ ยังไม่เปิดให้คนไข้เข้าดู")
 
     # บันทึก AuditLog การเข้าดูรายงานของตนเอง

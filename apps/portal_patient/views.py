@@ -25,7 +25,7 @@ def patient_dashboard(request):
                         .select_related('doctor').order_by('appointment_date', 'appointment_time')[:3])
         next_appt = upcoming[0] if upcoming else None
         last_visit = record.histories.order_by('-visit_date').first()
-        report_count = AnalysisRecord.objects.filter(patient=record, status__in=['approved', 'released']).count()
+        report_count = AnalysisRecord.objects.filter(patient=record, status__in=AnalysisRecord.PATIENT_VISIBLE_STATUSES).count()
     return render(request, 'portal_patient/dashboard.html', {
         'patient': request.user,
         'patient_record': record,
@@ -321,7 +321,7 @@ def patient_download(request):
     # เฉพาะรายงานของผู้ป่วยคนนี้ที่แพทย์อนุมัติแล้วเท่านั้น
     patient = get_current_patient(request.user)
     reports = (
-        AnalysisRecord.objects.filter(patient=patient, status__in=['approved', 'released']).order_by('-analysis_date')[:10]
+        AnalysisRecord.objects.filter(patient=patient, status__in=AnalysisRecord.PATIENT_VISIBLE_STATUSES).order_by('-analysis_date')[:10]
         if patient else AnalysisRecord.objects.none()
     )
     return render(request, 'portal_patient/download.html', {

@@ -132,6 +132,8 @@ class AnalysisRecord(SoftDeleteModel):
         ('approved', 'อนุมัติผลทางการแพทย์ (Clinically Approved)'),
         ('released', 'ส่งมอบรายงานให้คนไข้ (Released to Patient)'),
     ]
+    # คนไข้เห็นรายงาน (พอร์ทัล/LINE/PDF) ได้เมื่อแพทย์กด "ส่งมอบ" แล้วเท่านั้น ไม่ใช่แค่อนุมัติ
+    PATIENT_VISIBLE_STATUSES = ('released',)
 
     uuid = models.UUIDField(default=uuid.uuid4, editable=False, db_index=True)
     patient = models.ForeignKey(

@@ -200,11 +200,11 @@ class PatientPortalTests(TestCase):
             notes='ตรวจติดตามผลหลังรับประทานสารอาหารบำบัด 2 สัปดาห์'
         )
 
-        # รายงานที่อนุมัติแล้วของ Patient 1
+        # รายงานที่แพทย์ส่งมอบให้คนไข้แล้วของ Patient 1
         self.report_approved = AnalysisRecord.objects.create(
             patient=self.patient1,
             physician=self.doctor,
-            status='approved',
+            status='released',
             snapshot_scores={1: 75, 2: 40}
         )
 

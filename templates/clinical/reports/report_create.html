@@ -106,15 +106,9 @@
                     <input class="form-check-input ms-3 fs-5" type="checkbox" role="switch" name="use_ai" value="1" id="useAiSwitch" checked>
                 </div>
 
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold text-dark">
-                        สถานะเริ่มต้นของรายงาน:
-                    </label>
-                    <select name="status" class="form-select form-select-sm">
-                        <option value="draft">⏳ ฉบับร่างทางการแพทย์ (Draft - มีลายน้ำป้องกันการเผยแพร่ก่อนตรวจทาน)</option>
-                        <option value="reviewed">🔍 ผ่านการตรวจทานแล้ว (Reviewed)</option>
-                        <option value="approved">✅ แพทย์อนุมัติทันที (Approved - ลบลายน้ำ)</option>
-                    </select>
+                <div class="alert alert-light border small mb-3">
+                    รายงานจะสร้างเป็น <strong>ฉบับร่าง</strong> (มีลายน้ำ) แพทย์ต้องอ่านเนื้อหาที่ AI เขียนในหน้าตรวจทานก่อนกดอนุมัติ
+                    และกดส่งมอบ คนไข้จึงจะเห็นรายงาน
                 </div>
 
                 <div class="mb-4">

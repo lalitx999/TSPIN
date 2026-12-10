@@ -12,7 +12,7 @@ from django.views.decorators.clickjacking import xframe_options_sameorigin
 from django.views.decorators.http import require_http_methods
 from django.core.paginator import Paginator
 from django.utils import timezone
-from accounts.decorators import clinical_staff_required
+from accounts.decorators import clinical_staff_required, doctor_only
 from accounts.models import AuditLog
 from accounts.views import get_client_ip
 from patients.models import Patient
@@ -98,7 +98,8 @@ def report_create_view(request, patient_id):
 
     if request.method == 'POST':
         doctor_summary = request.POST.get('doctor_summary', '').strip()
-        status = request.POST.get('status', 'draft')
+        # รายงานใหม่เป็นฉบับร่างเสมอ: แพทย์ต้องอ่านเนื้อหาที่ AI เขียนก่อนกดอนุมัติในหน้าตรวจทาน
+        status = 'draft'
         use_ai = request.POST.get('use_ai', '1') == '1'
 
         ai_editions = {}
@@ -312,7 +313,7 @@ def report_download_pdf_view(request, analysis_id=None, pk=None):
     if not (is_staff or is_patient_owner):
         return HttpResponseForbidden("ไม่มีสิทธิ์เข้าถึงรายงานนี้")
 
-    if is_patient_owner and not is_staff and analysis.status not in ['approved', 'released']:
+    if is_patient_owner and not is_staff and analysis.status not in AnalysisRecord.PATIENT_VISIBLE_STATUSES:
         return HttpResponseForbidden("รายงานฉบับนี้ยังไม่ได้รับการอนุมัติโดยแพทย์")
 
     # ผู้ป่วยได้เฉพาะฉบับผู้ป่วย เปลี่ยน ?edition= เพื่อโหลดฉบับแพทย์ไม่ได้
@@ -347,15 +348,29 @@ def report_download_pdf_view(request, analysis_id=None, pk=None):
     return response
 
 
-@clinical_staff_required
+@doctor_only
 @require_http_methods(["POST"])
 def report_signoff_action_view(request, analysis_id):
     """
-    การลงนามอนุมัติ (Sign-off) และส่งมอบรายงานให้คนไข้ (Release to Patient)
+    การลงนามอนุมัติ (Sign-off) และส่งมอบรายงานให้คนไข้ (Release to Patient) — แพทย์เท่านั้น
+    ลำดับบังคับ: ร่าง -> อนุมัติ -> ส่งมอบ (ส่งมอบตรงจากฉบับร่างไม่ได้)
     """
     analysis = get_object_or_404(AnalysisRecord, pk=analysis_id)
     action = request.POST.get('action')  # 'approve', 'release', 'revert'
     doctor_summary = request.POST.get('doctor_summary', '').strip()
+
+    if action == 'approve' and analysis.status in ('approved', 'released'):
+        messages.info(request, "รายงานนี้อนุมัติแล้ว")
+        return redirect('clinical:report_preview', analysis_id=analysis.pk)
+    if action == 'approve':
+        from intelligence import ai_jobs
+        job = ai_jobs.latest_report_job(analysis)
+        if job is not None and job.is_pending:
+            messages.warning(request, "เครื่อง AI ยังเขียนรายงานไม่เสร็จ กรุณารอให้เสร็จและอ่านเนื้อหาก่อนอนุมัติ")
+            return redirect('clinical:report_preview', analysis_id=analysis.pk)
+    if action == 'release' and analysis.status != 'approved':
+        messages.warning(request, "ต้องอนุมัติรายงานก่อน จึงจะส่งมอบให้คนไข้ได้")
+        return redirect('clinical:report_preview', analysis_id=analysis.pk)
 
     if doctor_summary:
         analysis.doctor_summary = doctor_summary

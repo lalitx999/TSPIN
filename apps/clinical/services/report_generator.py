@@ -236,8 +236,9 @@ class ReportGeneratorService:
                 'status_label': status_lbl,
             })
 
-        # กฎข้อ 2: บังคับ sanitize_patient_prose ใน Service Layer เสมอ
-        sanitized_prose = ClinicalInvariantValidator.sanitize_patient_prose(payload.clinical_summary)
+        # ฉบับคนไข้ห้ามแสดงบันทึกของแพทย์ (doctor_summary เป็นบันทึกภายใน มักเป็นภาษาอังกฤษย่อ)
+        # กล่องสรุปบนสุดใช้ข้อความกลางในเทมเพลต เนื้อหาสำหรับคนไข้อยู่ในบทของฉบับคนไข้ที่แพทย์ตรวจแล้ว
+        sanitized_prose = ""
 
         editions_data = payload.ai_editions if isinstance(payload.ai_editions, dict) else {}
         ai_physician_chapters = editions_data.get('physician') or []
